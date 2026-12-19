@@ -1,0 +1,6 @@
+secrets/
+data/
+*.key
+invite_code.txt
+*.tmp.*
+YingPiBao.exe

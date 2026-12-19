@@ -1,0 +1,17 @@
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+Push-Location $root
+try {
+    $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    if (-not (Test-Path $csc)) {
+        throw "csc.exe not found at $csc"
+    }
+    & $csc /nologo /optimize+ /utf8output /r:System.Web.Extensions.dll /win32icon:assets\icons\yingpibao.ico /out:YingPiBao.exe src\Program.cs
+    if ($LASTEXITCODE -ne 0) {
+        throw "Compilation failed with exit code $LASTEXITCODE"
+    }
+    Write-Output "Build succeeded: $(Join-Path $root 'YingPiBao.exe')"
+}
+finally {
+    Pop-Location
+}
