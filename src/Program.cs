@@ -364,7 +364,7 @@ namespace YingPiBao
       ""id"": ""w3"",
       ""status"": ""done"",
       ""title"": ""整理 Unit 4 听力与阅读重点词句试卷"",
-      ""meta"": ""六年级英语 · 组卷草稿"",
+      ""meta"": ""六年级英语 · 试题整理"",
       ""time"": ""12月17日""
     },
     {
@@ -851,7 +851,7 @@ namespace YingPiBao
                 {
                     HandleExamPdfPreviewPost(request, response);
                 }
-                else if (method == "GET" && (path == "/paper" || path == "/analytics"))
+                else if (method == "GET" && path == "/analytics")
                 {
                     HandleSubpageGet(request, response, path);
                 }
@@ -1887,7 +1887,6 @@ namespace YingPiBao
             string title = "模块";
             if (path == "/classes") title = "班级";
             else if (path == "/exams") title = "测验";
-            else if (path == "/paper") title = "组卷";
             else if (path == "/analytics") title = "学情";
             else if (path == "/settings") title = "设置";
 
@@ -1907,7 +1906,6 @@ namespace YingPiBao
                 "<a class=\"nav-pill" + (path == "/" ? " active" : "") + "\" href=\"/\">首页</a>" +
                 "<a class=\"nav-pill" + (path == "/classes" ? " active" : "") + "\" href=\"/classes\">班级</a>" +
                 "<a class=\"nav-pill" + (path == "/exams" ? " active" : "") + "\" href=\"/exams\">测验</a>" +
-                "<a class=\"nav-pill" + (path == "/paper" ? " active" : "") + "\" href=\"/paper\">组卷</a>" +
                 "<a class=\"nav-pill" + (path == "/analytics" ? " active" : "") + "\" href=\"/analytics\">学情</a>" +
                 "<a class=\"nav-pill" + (path == "/settings" ? " active" : "") + "\" href=\"/settings\">设置</a>" +
                 "</nav>" +
