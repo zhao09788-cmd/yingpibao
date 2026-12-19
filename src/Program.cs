@@ -847,6 +847,10 @@ namespace YingPiBao
                 {
                     HandleExamPdfGet(request, response);
                 }
+                else if (method == "POST" && path == "/api/exams/pdf-preview")
+                {
+                    HandleExamPdfPreviewPost(request, response);
+                }
                 else if (method == "GET" && (path == "/paper" || path == "/analytics"))
                 {
                     HandleSubpageGet(request, response, path);
@@ -1247,6 +1251,69 @@ namespace YingPiBao
             SendJson(response, 200, Json.Serialize(parsed));
         }
 
+        private static List<ExamSection> NormalizeExamSections(List<ExamSection> rawSections, out double totalScore, out int qCount)
+        {
+            var cleanSections = new List<ExamSection>();
+            totalScore = 0;
+            qCount = 0;
+            if (rawSections == null) return cleanSections;
+
+            for (int i = 0; i < rawSections.Count; i++)
+            {
+                var s = rawSections[i];
+                if (s == null || s.questions == null || s.questions.Count == 0) continue;
+                var cleanSec = new ExamSection();
+                cleanSec.title = string.IsNullOrWhiteSpace(s.title) ? ("第 " + (i + 1) + " 大题") : s.title.Trim();
+                cleanSec.hide_title = s.hide_title;
+                cleanSec.subtitle = s.subtitle == null ? "" : s.subtitle.Trim();
+                cleanSec.row_height_mm = (s.row_height_mm >= 8.0 && s.row_height_mm <= 22.0) ? Math.Round(s.row_height_mm, 1) : 0;
+                cleanSec.item_gap_mm = (s.item_gap_mm >= 2.5 && s.item_gap_mm <= 22.0) ? Math.Round(s.item_gap_mm, 1) : 0;
+
+                for (int j = 0; j < s.questions.Count; j++)
+                {
+                    var q = s.questions[j];
+                    if (q == null) continue;
+                    var cq = new ExamQuestion();
+                    cq.no = string.IsNullOrWhiteSpace(q.no) ? (qCount + 1).ToString() : q.no.Trim();
+                    string t = (q.type ?? "choice").Trim().ToLowerInvariant();
+                    if (t != "choice" && t != "judge" && t != "fill" && t != "short_answer" && t != "essay") t = "choice";
+                    cq.type = t;
+                    cq.score = q.score >= 0 ? Math.Round(q.score, 2) : 0;
+                    cq.prompt_hint = q.prompt_hint == null ? "" : q.prompt_hint.Trim();
+                    cq.answer = t == "essay" ? "" : (q.answer == null ? "" : q.answer.Trim());
+                    cq.lines = t == "essay" ? (q.lines >= 1 && q.lines <= 24 ? q.lines : 10) : 0;
+                    cq.custom_width_mm = (t != "choice" && t != "judge" && t != "essay" && q.custom_width_mm > 0)
+                        ? Math.Round(Math.Max(15.0, Math.Min(600.0, q.custom_width_mm)), 1)
+                        : 0;
+                    cq.force_new_line = (t == "fill" || t == "short_answer") && q.force_new_line;
+                    cq.essay_topic = t == "essay" && q.essay_topic != null ? q.essay_topic.Trim() : "";
+                    cq.essay_no_lines = t == "essay" && q.essay_no_lines;
+                    cq.line_spacing_mm = (t == "essay" && q.line_spacing_mm >= 7.0 && q.line_spacing_mm <= 16.0)
+                        ? Math.Round(q.line_spacing_mm, 1)
+                        : 0;
+
+                    if (t == "choice")
+                    {
+                        cq.options = (q.options != null && q.options.Count >= 2) ? q.options : new List<string> { "A", "B", "C", "D" };
+                    }
+                    else if (t == "judge")
+                    {
+                        cq.options = new List<string> { "T", "F" };
+                    }
+                    else
+                    {
+                        cq.options = new List<string>();
+                    }
+
+                    totalScore += cq.score;
+                    qCount++;
+                    cleanSec.questions.Add(cq);
+                }
+                if (cleanSec.questions.Count > 0) cleanSections.Add(cleanSec);
+            }
+            return cleanSections;
+        }
+
         private static void HandleSaveExamPost(HttpListenerRequest request, HttpListenerResponse response)
         {
             string username = GetAuthenticatedUsername(request);
@@ -1281,53 +1348,9 @@ namespace YingPiBao
                 return;
             }
 
-            // Normalize sections & compute totals
-            var cleanSections = new List<ExamSection>();
-            double totalScore = 0;
-            int qCount = 0;
-            if (req.sections != null)
-            {
-                for (int i = 0; i < req.sections.Count; i++)
-                {
-                    var s = req.sections[i];
-                    if (s == null || s.questions == null || s.questions.Count == 0) continue;
-                    var cleanSec = new ExamSection();
-                    cleanSec.title = string.IsNullOrWhiteSpace(s.title) ? ("第 " + (i + 1) + " 大题") : s.title.Trim();
-
-                    for (int j = 0; j < s.questions.Count; j++)
-                    {
-                        var q = s.questions[j];
-                        if (q == null) continue;
-                        var cq = new ExamQuestion();
-                        cq.no = string.IsNullOrWhiteSpace(q.no) ? (qCount + 1).ToString() : q.no.Trim();
-                        string t = (q.type ?? "choice").Trim().ToLowerInvariant();
-                        if (t != "choice" && t != "judge" && t != "fill" && t != "short_answer" && t != "essay") t = "choice";
-                        cq.type = t;
-                        cq.score = q.score >= 0 ? Math.Round(q.score, 2) : 0;
-                        cq.prompt_hint = q.prompt_hint == null ? "" : q.prompt_hint.Trim();
-                        cq.answer = t == "essay" ? "" : (q.answer == null ? "" : q.answer.Trim());
-                        cq.lines = t == "essay" ? (q.lines >= 4 && q.lines <= 24 ? q.lines : 10) : 0;
-
-                        if (t == "choice")
-                        {
-                            cq.options = (q.options != null && q.options.Count >= 2) ? q.options : new List<string> { "A", "B", "C", "D" };
-                        }
-                        else if (t == "judge")
-                        {
-                            cq.options = new List<string> { "T", "F" };
-                        }
-                        else
-                        {
-                            cq.options = new List<string>();
-                        }
-
-                        totalScore += cq.score;
-                        qCount++;
-                        cleanSec.questions.Add(cq);
-                    }
-                    if (cleanSec.questions.Count > 0) cleanSections.Add(cleanSec);
-                }
-            }
+            double totalScore;
+            int qCount;
+            var cleanSections = NormalizeExamSections(req.sections, out totalScore, out qCount);
 
             if (qCount == 0)
             {
@@ -1361,6 +1384,7 @@ namespace YingPiBao
                 if (existing != null)
                 {
                     existing.title = req.title.Trim();
+                    existing.sheet_title = req.sheet_title == null ? existing.sheet_title : req.sheet_title.Trim();
                     existing.exam_type = string.IsNullOrWhiteSpace(req.exam_type) ? existing.exam_type : req.exam_type.Trim();
                     existing.date = string.IsNullOrWhiteSpace(req.date) ? existing.date : req.date.Trim();
                     if (req.paper_text != null) existing.paper_text = req.paper_text;
@@ -1375,6 +1399,7 @@ namespace YingPiBao
                     {
                         id = "ex_" + Guid.NewGuid().ToString("N").Substring(0, 12),
                         title = req.title.Trim(),
+                        sheet_title = req.sheet_title == null ? "" : req.sheet_title.Trim(),
                         exam_type = string.IsNullOrWhiteSpace(req.exam_type) ? "小测" : req.exam_type.Trim(),
                         date = string.IsNullOrWhiteSpace(req.date) ? DateTime.Now.ToString("yyyy-MM-dd") : req.date.Trim(),
                         created_at = DateTime.UtcNow.ToString("o"),
@@ -1392,6 +1417,70 @@ namespace YingPiBao
             resp["ok"] = true;
             resp["exam"] = saved;
             SendJson(response, 200, Json.Serialize(resp));
+        }
+
+        private static void HandleExamPdfPreviewPost(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+
+            byte[] bodyBytes;
+            bool tooLarge;
+            if (!TryReadBody(request, out bodyBytes, out tooLarge))
+            {
+                SendText(response, 400, "Bad request");
+                return;
+            }
+
+            ExamRecord req;
+            try
+            {
+                req = Json.Deserialize<ExamRecord>(Utf8NoBom.GetString(bodyBytes));
+            }
+            catch
+            {
+                SendText(response, 400, "Invalid JSON");
+                return;
+            }
+            if (req == null)
+            {
+                SendText(response, 400, "Empty exam");
+                return;
+            }
+
+            double totalScore;
+            int qCount;
+            var cleanSections = NormalizeExamSections(req.sections, out totalScore, out qCount);
+            if (qCount == 0)
+            {
+                SendText(response, 400, "No questions");
+                return;
+            }
+
+            string orderErr;
+            if (!ExamStructureValidator.ValidateOrder(cleanSections, out orderErr))
+            {
+                SendText(response, 400, orderErr);
+                return;
+            }
+
+            var previewExam = new ExamRecord
+            {
+                title = string.IsNullOrWhiteSpace(req.title) ? "英语测验答题卡" : req.title.Trim(),
+                sheet_title = req.sheet_title == null ? "" : req.sheet_title.Trim(),
+                sections = cleanSections
+            };
+
+            byte[] pdfBytes = AnswerSheetPdf.Generate(previewExam);
+            response.StatusCode = 200;
+            response.ContentType = "application/pdf";
+            response.Headers.Add("Cache-Control", "no-store");
+            response.ContentLength64 = pdfBytes.Length;
+            response.OutputStream.Write(pdfBytes, 0, pdfBytes.Length);
         }
 
         private static void HandleDeleteExamPost(HttpListenerRequest request, HttpListenerResponse response)
@@ -1810,7 +1899,7 @@ namespace YingPiBao
                 "<title>英批宝 - " + HtmlEncode(title) + "</title>" +
                 "<link rel=\"icon\" href=\"/favicon.ico\" />" +
                 "<link rel=\"icon\" type=\"image/png\" href=\"/icon.png\" />" +
-                "<link rel=\"stylesheet\" href=\"/static/style.css?v=6\" />" +
+                "<link rel=\"stylesheet\" href=\"/static/style.css?v=7\" />" +
                 "</head><body>" +
                 "<header class=\"topbar\"><div class=\"topbar-inner\">" +
                 "<a class=\"brand\" href=\"/\"><img src=\"/icon.png\" alt=\"英批宝图标\" /><span class=\"brand-name\">英批宝</span></a>" +

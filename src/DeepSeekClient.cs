@@ -34,6 +34,11 @@ namespace YingPiBao
         public string prompt_hint { get; set; }
         public string answer { get; set; }
         public int lines { get; set; }
+        public double custom_width_mm { get; set; }
+        public bool force_new_line { get; set; }
+        public string essay_topic { get; set; }
+        public bool essay_no_lines { get; set; }
+        public double line_spacing_mm { get; set; }
 
         public ExamQuestion()
         {
@@ -44,17 +49,30 @@ namespace YingPiBao
             prompt_hint = "";
             answer = "";
             lines = 0;
+            custom_width_mm = 0;
+            force_new_line = false;
+            essay_topic = "";
+            essay_no_lines = false;
+            line_spacing_mm = 0;
         }
     }
 
     public class ExamSection
     {
         public string title { get; set; }
+        public bool hide_title { get; set; }
+        public string subtitle { get; set; }
+        public double row_height_mm { get; set; }
+        public double item_gap_mm { get; set; }
         public List<ExamQuestion> questions { get; set; }
 
         public ExamSection()
         {
             title = "";
+            hide_title = false;
+            subtitle = "";
+            row_height_mm = 0;
+            item_gap_mm = 0;
             questions = new List<ExamQuestion>();
         }
     }
@@ -63,6 +81,7 @@ namespace YingPiBao
     {
         public string id { get; set; }
         public string title { get; set; }
+        public string sheet_title { get; set; }
         public string exam_type { get; set; }
         public string date { get; set; }
         public string created_at { get; set; }
@@ -75,6 +94,7 @@ namespace YingPiBao
         {
             id = "";
             title = "";
+            sheet_title = "";
             exam_type = "小测";
             date = "";
             created_at = "";

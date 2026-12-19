@@ -82,8 +82,22 @@ namespace YingPiBao
                     var sec = exam.sections[si];
                     if (sec == null || sec.questions == null || sec.questions.Count == 0) continue;
 
-                    var secSub = new ExamSection { title = sec.title };
-                    var secEssay = new ExamSection { title = sec.title };
+                    var secSub = new ExamSection
+                    {
+                        title = sec.title,
+                        hide_title = sec.hide_title,
+                        subtitle = sec.subtitle,
+                        row_height_mm = sec.row_height_mm,
+                        item_gap_mm = sec.item_gap_mm
+                    };
+                    var secEssay = new ExamSection
+                    {
+                        title = sec.title,
+                        hide_title = sec.hide_title,
+                        subtitle = sec.subtitle,
+                        row_height_mm = sec.row_height_mm,
+                        item_gap_mm = sec.item_gap_mm
+                    };
 
                     for (int qi = 0; qi < sec.questions.Count; qi++)
                     {
@@ -101,7 +115,9 @@ namespace YingPiBao
             }
 
             // 1. Clean Top Header (NO exam tips / instructions / clutter)
-            string title = (exam != null && !string.IsNullOrWhiteSpace(exam.title)) ? exam.title.Trim() : "英语测验答题卡";
+            string title = (exam != null && !string.IsNullOrWhiteSpace(exam.sheet_title))
+                ? exam.sheet_title.Trim()
+                : ((exam != null && !string.IsNullOrWhiteSpace(exam.title)) ? exam.title.Trim() : "英语测验答题卡");
             double titleWidthMm = EstimateTextWidthMm(title, 12.5, true);
             double headerBottomY;
 
@@ -159,15 +175,30 @@ namespace YingPiBao
             for (int si = 0; si < subSections.Count; si++)
             {
                 var sec = subSections[si];
-                if (y + 18.0 > MaxContentYMm)
+                double secRowHeight = (sec.row_height_mm >= 8.0 && sec.row_height_mm <= 22.0) ? sec.row_height_mm : 11.5;
+                double secItemGap = (sec.item_gap_mm >= 2.5 && sec.item_gap_mm <= 22.0) ? sec.item_gap_mm : 6.5;
+
+                double headerNeed = 0;
+                if (!sec.hide_title) headerNeed += 6.2;
+                if (!string.IsNullOrWhiteSpace(sec.subtitle)) headerNeed += 5.8;
+
+                if (y + headerNeed + secRowHeight > MaxContentYMm)
                 {
                     cur = StartNewPage(pages);
                     y = 18.0;
                 }
 
-                string secTitle = string.IsNullOrWhiteSpace(sec.title) ? "填空题" : sec.title.Trim();
-                DrawMixedText(cur, LeftMarginMm, y, secTitle, 10.5, true);
-                y += 6.2;
+                if (!sec.hide_title)
+                {
+                    string secTitle = string.IsNullOrWhiteSpace(sec.title) ? "填空题" : sec.title.Trim();
+                    DrawMixedText(cur, LeftMarginMm, y, secTitle, 10.5, true);
+                    y += 6.2;
+                }
+                if (!string.IsNullOrWhiteSpace(sec.subtitle))
+                {
+                    DrawMixedText(cur, LeftMarginMm, y, sec.subtitle.Trim(), 9.8, true);
+                    y += 5.8;
+                }
 
                 int idx = 0;
                 while (idx < sec.questions.Count)
@@ -181,17 +212,17 @@ namespace YingPiBao
                     }
                     if (qType == "short_answer")
                     {
-                        y = RenderShortAnswerGroup(pages, ref cur, y, grp);
+                        y = RenderShortAnswerGroup(pages, ref cur, y, grp, secRowHeight);
                     }
                     else
                     {
-                        y = RenderFillGroup(pages, ref cur, y, grp);
+                        y = RenderFillGroup(pages, ref cur, y, grp, secRowHeight, secItemGap);
                     }
                 }
                 y += 3.0;
             }
 
-            // 4. Essay sections (NO outer box, clean writing lines)
+            // 4. Essay sections (NO outer box, optional centered topic + lines or clean blank space)
             for (int ei = 0; ei < essaySections.Count; ei++)
             {
                 var sec = essaySections[ei];
@@ -201,26 +232,50 @@ namespace YingPiBao
                     y = 18.0;
                 }
 
-                string secTitle = string.IsNullOrWhiteSpace(sec.title) ? "书面表达" : sec.title.Trim();
-                DrawMixedText(cur, LeftMarginMm, y, secTitle, 10.5, true);
-                y += 6.0;
+                if (!sec.hide_title)
+                {
+                    string secTitle = string.IsNullOrWhiteSpace(sec.title) ? "书面表达" : sec.title.Trim();
+                    DrawMixedText(cur, LeftMarginMm, y, secTitle, 10.5, true);
+                    y += 6.2;
+                }
+                if (!string.IsNullOrWhiteSpace(sec.subtitle))
+                {
+                    DrawMixedText(cur, LeftMarginMm, y, sec.subtitle.Trim(), 9.8, false);
+                    y += 5.8;
+                }
 
                 for (int qi = 0; qi < sec.questions.Count; qi++)
                 {
                     var q = sec.questions[qi];
-                    int lineCount = q.lines > 0 ? q.lines : 10;
-                    if (lineCount < 4) lineCount = 4;
-                    if (lineCount > 24) lineCount = 24;
-
-                    for (int ln = 0; ln < lineCount; ln++)
+                    if (!string.IsNullOrWhiteSpace(q.essay_topic))
                     {
-                        if (y + 9.8 > MaxContentYMm)
+                        y += 1.5;
+                        DrawCenteredMixedText(cur, PageWidthMm / 2.0, y + 3.0, q.essay_topic.Trim(), 11.0, false);
+                        y += 8.0;
+                    }
+
+                    if (!q.essay_no_lines)
+                    {
+                        int lineCount = q.lines > 0 ? q.lines : 10;
+                        if (lineCount < 1) lineCount = 1;
+                        if (lineCount > 24) lineCount = 24;
+                        double pitch = (q.line_spacing_mm >= 7.0 && q.line_spacing_mm <= 16.0) ? q.line_spacing_mm : 9.8;
+
+                        for (int ln = 0; ln < lineCount; ln++)
                         {
-                            cur = StartNewPage(pages);
-                            y = 18.0;
+                            if (y + pitch > MaxContentYMm)
+                            {
+                                cur = StartNewPage(pages);
+                                y = 18.0;
+                            }
+                            DrawLine(cur, LeftMarginMm, y + 7.2, PageWidthMm - RightMarginMm, y + 7.2, 0.55);
+                            y += pitch;
                         }
-                        DrawLine(cur, LeftMarginMm, y + 7.2, PageWidthMm - RightMarginMm, y + 7.2, 0.55);
-                        y += 9.8;
+                    }
+                    else
+                    {
+                        // Clean blank writing space with no horizontal lines
+                        y += 20.0;
                     }
                     y += 2.5;
                 }
@@ -347,10 +402,8 @@ namespace YingPiBao
             }
         }
 
-        private static double RenderFillGroup(List<StringBuilder> pages, ref StringBuilder cur, double y, List<ExamQuestion> questions)
+        private static double RenderFillGroup(List<StringBuilder> pages, ref StringBuilder cur, double y, List<ExamQuestion> questions, double rowHeight, double gapBetweenItems)
         {
-            double rowHeight = 11.5;
-            double gapBetweenItems = 6.5;
             double maxSingleLineMm = 166.0;
             double curX = LeftMarginMm;
             bool rowHasItem = false;
@@ -360,7 +413,16 @@ namespace YingPiBao
                 var q = questions[i];
                 string numLabel = string.IsNullOrWhiteSpace(q.no) ? (i + 1).ToString(CultureInfo.InvariantCulture) : q.no.Trim();
                 double numWidthMm = MeasureAsciiWidthMm(numLabel, 9.5, false) + 1.4;
-                double rawBlankMm = EstimateFillWidthMm(q.answer);
+                double rawBlankMm = q.custom_width_mm > 0
+                    ? Math.Max(15.0, Math.Min(360.0, q.custom_width_mm))
+                    : EstimateFillWidthMm(q.answer);
+
+                if (q.force_new_line && rowHasItem)
+                {
+                    y += rowHeight;
+                    curX = LeftMarginMm;
+                    rowHasItem = false;
+                }
 
                 if (rawBlankMm > maxSingleLineMm)
                 {
@@ -417,9 +479,8 @@ namespace YingPiBao
             return y;
         }
 
-        private static double RenderShortAnswerGroup(List<StringBuilder> pages, ref StringBuilder cur, double y, List<ExamQuestion> questions)
+        private static double RenderShortAnswerGroup(List<StringBuilder> pages, ref StringBuilder cur, double y, List<ExamQuestion> questions, double rowHeight)
         {
-            double rowHeight = 11.2;
             double usableW = PrintableWidthMm - 10.0;
 
             for (int i = 0; i < questions.Count; i++)
@@ -427,7 +488,9 @@ namespace YingPiBao
                 var q = questions[i];
                 string numLabel = string.IsNullOrWhiteSpace(q.no) ? (i + 1).ToString(CultureInfo.InvariantCulture) : q.no.Trim();
                 double numWidthMm = MeasureAsciiWidthMm(numLabel, 9.5, false) + 1.8;
-                double needW = Math.Max(75.0, EstimateFillWidthMm(q.answer));
+                double needW = q.custom_width_mm > 0
+                    ? Math.Max(20.0, Math.Min(600.0, q.custom_width_mm))
+                    : Math.Max(75.0, EstimateFillWidthMm(q.answer));
                 int linesNeeded = (int)Math.Ceiling(needW / usableW);
                 if (linesNeeded < 1) linesNeeded = 1;
                 if (linesNeeded > 4) linesNeeded = 4;

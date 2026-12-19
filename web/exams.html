@@ -6,7 +6,7 @@
   <title>英批宝 - 测验</title>
   <link rel="icon" href="/favicon.ico" />
   <link rel="icon" type="image/png" href="/icon.png" />
-  <link rel="stylesheet" href="/static/style.css?v=6" />
+  <link rel="stylesheet" href="/static/style.css?v=7" />
 </head>
 <body>
   <header class="topbar">
@@ -174,6 +174,38 @@
         </div>
       </div>
     </div>
+
+    <!-- 编辑答题卡（除了选择题）可视化工作区 -->
+    <div id="sheet-editor-view" style="display:none;">
+      <div class="workspace-bar">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <button type="button" class="btn-outline btn-sm" id="btn-sheet-back">← 返回测验列表</button>
+          <strong id="sheet-editor-heading" style="font-size:16px;">编辑答题卡</strong>
+          <span class="badge badge-neutral">选择题已锁定为门口易测格式</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn-outline btn-sm" id="btn-sheet-reset">恢复默认排版</button>
+          <a class="btn-outline btn-sm" id="btn-sheet-download" href="#" target="_blank">下载 PDF</a>
+          <button type="button" class="btn-primary btn-sm" id="btn-sheet-save" style="padding:8px 16px;">保存修改</button>
+        </div>
+      </div>
+
+      <div id="sheet-status" style="margin-bottom:12px;"></div>
+
+      <div class="sheet-split">
+        <div class="sheet-controls" id="sheet-controls"></div>
+        <div class="sheet-preview-dock">
+          <div class="sheet-preview-head">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <strong style="font-size:14px;">实时矢量 PDF 预览</strong>
+              <span class="badge badge-neutral" id="sheet-preview-badge">就绪</span>
+            </div>
+            <button type="button" class="btn-outline btn-sm" id="btn-sheet-refresh">刷新预览</button>
+          </div>
+          <iframe id="sheet-pdf-iframe" class="sheet-pdf-frame" title="答题卡实时预览"></iframe>
+        </div>
+      </div>
+    </div>
   </main>
 
   <script>
@@ -186,6 +218,9 @@
       var paperText = "";
       var editorSections = [];
       var activeRef = null; // { si, qi }
+      var sheetExam = null;
+      var sheetPreviewTimer = null;
+      var sheetBlobUrl = null;
 
       var SECTION_RX = /^\s*(?:[一二三四五六七八九十]+[、.．]|(?:VIII|VII|VI|IV|IX|III|II|I|V|X)[.、．]|第[一二三四五六七八九十\d]+(?:部分|大题)|Part\s*[A-Z\d]+)\s*(.*)$/i;
       var BRACKET_RX = /[（(][\s\u00A0\u3000._＿]*[）)]/g;
@@ -281,6 +316,7 @@
               '<div class="exam-card-actions">' +
                 '<a class="btn-primary btn-sm" href="/api/exams/pdf?id=' + encodeURIComponent(ex.id) + '" target="_blank">预览矢量 PDF</a>' +
                 '<a class="btn-outline btn-sm" href="/api/exams/pdf?id=' + encodeURIComponent(ex.id) + '&download=1">下载答题卡</a>' +
+                '<button type="button" class="btn-outline btn-sm" data-sheet-id="' + escapeHtml(ex.id) + '">编辑答题卡</button>' +
                 '<button type="button" class="btn-outline btn-sm" data-edit-id="' + escapeHtml(ex.id) + '">编辑答案</button>' +
                 '<button type="button" class="btn-danger-ghost" data-del-id="' + escapeHtml(ex.id) + '" data-del-title="' + escapeHtml(ex.title) + '">删除</button>' +
               '</div>' +
@@ -289,6 +325,15 @@
         html += '</div>';
         container.innerHTML = html;
 
+        var sheetBtns = container.querySelectorAll("[data-sheet-id]");
+        for (var sh = 0; sh < sheetBtns.length; sh++) {
+          sheetBtns[sh].addEventListener("click", function () {
+            var id = this.getAttribute("data-sheet-id");
+            for (var k = 0; k < examsList.length; k++) {
+              if (examsList[k].id === id) { openSheetEditor(examsList[k]); break; }
+            }
+          });
+        }
         var editBtns = container.querySelectorAll("[data-edit-id]");
         for (var e = 0; e < editBtns.length; e++) {
           editBtns[e].addEventListener("click", function () {
@@ -328,8 +373,332 @@
 
       function showListView() {
         document.getElementById("editor-view").style.display = "none";
+        document.getElementById("sheet-editor-view").style.display = "none";
         document.getElementById("list-view").style.display = "block";
       }
+
+      function scheduleSheetPreview() {
+        if (sheetPreviewTimer) clearTimeout(sheetPreviewTimer);
+        var badge = document.getElementById("sheet-preview-badge");
+        badge.className = "badge badge-amber";
+        badge.textContent = "更新中...";
+        sheetPreviewTimer = setTimeout(refreshSheetPreview, 260);
+      }
+
+      function refreshSheetPreview() {
+        if (!sheetExam) return;
+        var badge = document.getElementById("sheet-preview-badge");
+        badge.className = "badge badge-amber";
+        badge.textContent = "生成中...";
+
+        fetch("/api/exams/pdf-preview", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(sheetExam)
+        })
+          .then(function (r) {
+            if (r.status === 401) { window.location.href = "/login"; return null; }
+            if (!r.ok) return r.text().then(function (t) { throw new Error(t || "预览失败"); });
+            return r.blob();
+          })
+          .then(function (blob) {
+            if (!blob) return;
+            if (sheetBlobUrl) URL.revokeObjectURL(sheetBlobUrl);
+            sheetBlobUrl = URL.createObjectURL(blob);
+            document.getElementById("sheet-pdf-iframe").src = sheetBlobUrl;
+            badge.className = "badge badge-teal";
+            badge.textContent = "已同步";
+          })
+          .catch(function (err) {
+            badge.className = "badge badge-coral";
+            badge.textContent = "预览失败";
+            setAlert("sheet-status", "error", escapeHtml(err.message || "生成预览失败"));
+          });
+      }
+
+      function openSheetEditor(examObj) {
+        sheetExam = JSON.parse(JSON.stringify(examObj));
+        if (sheetExam.sheet_title == null) sheetExam.sheet_title = "";
+        document.getElementById("list-view").style.display = "none";
+        document.getElementById("editor-view").style.display = "none";
+        document.getElementById("sheet-editor-view").style.display = "block";
+        document.getElementById("sheet-editor-heading").textContent = "编辑答题卡 · " + (sheetExam.title || "");
+        document.getElementById("btn-sheet-download").href = "/api/exams/pdf?id=" + encodeURIComponent(sheetExam.id) + "&download=1";
+        setAlert("sheet-status", "", "");
+        renderSheetControls();
+        refreshSheetPreview();
+      }
+
+      function renderSheetControls() {
+        var container = document.getElementById("sheet-controls");
+        if (!sheetExam) return;
+
+        var objCount = 0;
+        var secs = sheetExam.sections || [];
+        for (var i = 0; i < secs.length; i++) {
+          var qs = secs[i].questions || [];
+          for (var j = 0; j < qs.length; j++) {
+            if (qs[j].type === "choice" || qs[j].type === "judge") objCount++;
+          }
+        }
+
+        var html =
+          '<div class="sheet-sec-card">' +
+            '<div class="form-field">' +
+              '<label for="sheet-title-inp">答题卡顶部标题</label>' +
+              '<input type="text" class="form-input" id="sheet-title-inp" value="' + escapeHtml(sheetExam.sheet_title || sheetExam.title || "") + '" placeholder="例如：六上英语期中测试" />' +
+            '</div>' +
+          '</div>' +
+          '<div class="locked-banner">' +
+            '<span><strong>选择题 / 判断题（共 ' + objCount + ' 题）已锁定</strong> — 保持门口易测标准格式，不支持修改。</span>' +
+            '<span class="badge badge-neutral">已锁定</span>' +
+          '</div>';
+
+        var editableCount = 0;
+        for (var si = 0; si < secs.length; si++) {
+          var sec = secs[si];
+          var nonObj = [];
+          for (var qi = 0; qi < (sec.questions || []).length; qi++) {
+            var q = sec.questions[qi];
+            if (q.type !== "choice" && q.type !== "judge") nonObj.push({ qi: qi, q: q });
+          }
+          if (!nonObj.length) continue;
+          editableCount++;
+
+          var isEssaySec = nonObj.every(function (x) { return x.q.type === "essay"; });
+          html +=
+            '<div class="sheet-sec-card" data-sec="' + si + '">' +
+              '<div class="sheet-sec-row">' +
+                '<input type="text" class="form-input sh-sec-title" data-si="' + si + '" value="' + escapeHtml(sec.title || "") + '" placeholder="大题标题" style="flex:1; min-width:160px; font-weight:700;" />' +
+                '<label class="inline-check"><input type="checkbox" class="sh-hide-title" data-si="' + si + '"' + (sec.hide_title ? ' checked' : '') + ' /> 隐藏标题</label>' +
+              '</div>' +
+              '<div class="sheet-sec-row">' +
+                '<input type="text" class="form-input sh-subtitle" data-si="' + si + '" value="' + escapeHtml(sec.subtitle || "") + '" placeholder="可选小标题（打印在大题标题下方）" style="flex:1;" />' +
+              '</div>';
+
+          if (!isEssaySec) {
+            var rH = sec.row_height_mm > 0 ? sec.row_height_mm : 11.5;
+            var gap = sec.item_gap_mm > 0 ? sec.item_gap_mm : 6.5;
+            html +=
+              '<div class="form-grid-2" style="margin-bottom:0; gap:10px;">' +
+                '<div class="form-field">' +
+                  '<label style="font-size:12px;">行高 (mm)</label>' +
+                  '<input type="number" step="0.5" min="8" max="22" class="form-input sh-rowh" data-si="' + si + '" value="' + rH + '" style="padding:6px 10px;" />' +
+                '</div>' +
+                '<div class="form-field">' +
+                  '<label style="font-size:12px;">横线间距 (mm)</label>' +
+                  '<input type="number" step="0.5" min="2.5" max="22" class="form-input sh-gap" data-si="' + si + '" value="' + gap + '" style="padding:6px 10px;" />' +
+                '</div>' +
+              '</div>' +
+              '<div class="blank-edit-list">';
+
+            for (var bi = 0; bi < nonObj.length; bi++) {
+              var entry = nonObj[bi];
+              var qq = entry.q;
+              if (qq.type === "essay") {
+                html += renderEssayControlHtml(si, entry.qi, qq);
+              } else {
+                var autoW = estimateFillMm(qq.answer);
+                var curW = qq.custom_width_mm > 0 ? Math.round(qq.custom_width_mm) : autoW;
+                var sliderMax = qq.type === "short_answer" ? 260 : 182;
+                html +=
+                  '<div class="blank-edit-row">' +
+                    '<input type="text" class="form-input sh-qno" data-si="' + si + '" data-qi="' + entry.qi + '" value="' + escapeHtml(qq.no) + '" style="padding:5px 7px; text-align:center;" title="显示题号" />' +
+                    '<input type="range" min="18" max="' + sliderMax + '" step="1" class="sh-qwidth" data-si="' + si + '" data-qi="' + entry.qi + '" value="' + Math.min(sliderMax, Math.max(18, curW)) + '" />' +
+                    '<span class="width-tag" id="shw-' + si + '-' + entry.qi + '">' + curW + 'mm</span>' +
+                    '<button type="button" class="btn-outline btn-sm sh-qauto" data-si="' + si + '" data-qi="' + entry.qi + '" data-autow="' + autoW + '" style="padding:4px 8px; font-size:11.5px;">自动</button>' +
+                    '<label class="inline-check" title="此空强制另起一行"><input type="checkbox" class="sh-qbr" data-si="' + si + '" data-qi="' + entry.qi + '"' + (qq.force_new_line ? ' checked' : '') + ' /> 换行</label>' +
+                  '</div>';
+              }
+            }
+            html += '</div>';
+          } else {
+            for (var ei = 0; ei < nonObj.length; ei++) {
+              html += renderEssayControlHtml(si, nonObj[ei].qi, nonObj[ei].q);
+            }
+          }
+          html += '</div>';
+        }
+
+        if (!editableCount) {
+          html += '<div class="alert-inline alert-warn">该测验目前只有选择/判断题（已锁定为门口易测格式），无其他可编辑大题。</div>';
+        }
+
+        container.innerHTML = html;
+        bindSheetControls();
+      }
+
+      function renderEssayControlHtml(si, qi, qq) {
+        var lsp = qq.line_spacing_mm > 0 ? qq.line_spacing_mm : 9.8;
+        return (
+          '<div style="display:flex; flex-direction:column; gap:10px; padding-top:4px;">' +
+            '<div class="form-field">' +
+              '<label style="font-size:12px;">居中作文题目（可选）</label>' +
+              '<input type="text" class="form-input sh-etopic" data-si="' + si + '" data-qi="' + qi + '" value="' + escapeHtml(qq.essay_topic || "") + '" placeholder="例如：Write about your weekend" />' +
+            '</div>' +
+            '<div class="sheet-sec-row">' +
+              '<label class="inline-check"><input type="checkbox" class="sh-enolines" data-si="' + si + '" data-qi="' + qi + '"' + (qq.essay_no_lines ? ' checked' : '') + ' /> 留白不画横线</label>' +
+              '<div style="display:inline-flex; align-items:center; gap:6px; margin-left:auto;">' +
+                '<span style="font-size:12px; color:var(--ink-secondary);">行数</span>' +
+                '<input type="number" min="1" max="24" class="form-input sh-elines" data-si="' + si + '" data-qi="' + qi + '" value="' + (qq.lines || 10) + '" style="width:66px; padding:5px 8px;" />' +
+                '<span style="font-size:12px; color:var(--ink-secondary);">行距(mm)</span>' +
+                '<input type="number" step="0.5" min="7" max="16" class="form-input sh-elsp" data-si="' + si + '" data-qi="' + qi + '" value="' + lsp + '" style="width:72px; padding:5px 8px;" />' +
+              '</div>' +
+            '</div>' +
+          '</div>'
+        );
+      }
+
+      function bindSheetControls() {
+        var container = document.getElementById("sheet-controls");
+        document.getElementById("sheet-title-inp").addEventListener("input", function () {
+          sheetExam.sheet_title = this.value;
+          scheduleSheetPreview();
+        });
+
+        container.querySelectorAll(".sh-sec-title").forEach(function (el) {
+          el.addEventListener("input", function () {
+            sheetExam.sections[+this.dataset.si].title = this.value;
+            scheduleSheetPreview();
+          });
+        });
+        container.querySelectorAll(".sh-hide-title").forEach(function (el) {
+          el.addEventListener("change", function () {
+            sheetExam.sections[+this.dataset.si].hide_title = this.checked;
+            scheduleSheetPreview();
+          });
+        });
+        container.querySelectorAll(".sh-subtitle").forEach(function (el) {
+          el.addEventListener("input", function () {
+            sheetExam.sections[+this.dataset.si].subtitle = this.value;
+            scheduleSheetPreview();
+          });
+        });
+        container.querySelectorAll(".sh-rowh").forEach(function (el) {
+          el.addEventListener("input", function () {
+            sheetExam.sections[+this.dataset.si].row_height_mm = parseFloat(this.value) || 0;
+            scheduleSheetPreview();
+          });
+        });
+        container.querySelectorAll(".sh-gap").forEach(function (el) {
+          el.addEventListener("input", function () {
+            sheetExam.sections[+this.dataset.si].item_gap_mm = parseFloat(this.value) || 0;
+            scheduleSheetPreview();
+          });
+        });
+        container.querySelectorAll(".sh-qno").forEach(function (el) {
+          el.addEventListener("input", function () {
+            sheetExam.sections[+this.dataset.si].questions[+this.dataset.qi].no = this.value;
+            scheduleSheetPreview();
+          });
+        });
+        container.querySelectorAll(".sh-qwidth").forEach(function (el) {
+          el.addEventListener("input", function () {
+            var si = +this.dataset.si, qi = +this.dataset.qi, v = parseFloat(this.value) || 0;
+            sheetExam.sections[si].questions[qi].custom_width_mm = v;
+            var tag = document.getElementById("shw-" + si + "-" + qi);
+            if (tag) tag.textContent = Math.round(v) + "mm";
+            scheduleSheetPreview();
+          });
+        });
+        container.querySelectorAll(".sh-qauto").forEach(function (el) {
+          el.addEventListener("click", function () {
+            var si = +this.dataset.si, qi = +this.dataset.qi, aw = parseFloat(this.dataset.autow) || 32;
+            sheetExam.sections[si].questions[qi].custom_width_mm = 0;
+            var slider = container.querySelector('.sh-qwidth[data-si="' + si + '"][data-qi="' + qi + '"]');
+            if (slider) slider.value = Math.min(+slider.max, Math.max(+slider.min, aw));
+            var tag = document.getElementById("shw-" + si + "-" + qi);
+            if (tag) tag.textContent = aw + "mm";
+            scheduleSheetPreview();
+          });
+        });
+        container.querySelectorAll(".sh-qbr").forEach(function (el) {
+          el.addEventListener("change", function () {
+            sheetExam.sections[+this.dataset.si].questions[+this.dataset.qi].force_new_line = this.checked;
+            scheduleSheetPreview();
+          });
+        });
+        container.querySelectorAll(".sh-etopic").forEach(function (el) {
+          el.addEventListener("input", function () {
+            sheetExam.sections[+this.dataset.si].questions[+this.dataset.qi].essay_topic = this.value;
+            scheduleSheetPreview();
+          });
+        });
+        container.querySelectorAll(".sh-enolines").forEach(function (el) {
+          el.addEventListener("change", function () {
+            sheetExam.sections[+this.dataset.si].questions[+this.dataset.qi].essay_no_lines = this.checked;
+            scheduleSheetPreview();
+          });
+        });
+        container.querySelectorAll(".sh-elines").forEach(function (el) {
+          el.addEventListener("input", function () {
+            sheetExam.sections[+this.dataset.si].questions[+this.dataset.qi].lines = parseInt(this.value, 10) || 10;
+            scheduleSheetPreview();
+          });
+        });
+        container.querySelectorAll(".sh-elsp").forEach(function (el) {
+          el.addEventListener("input", function () {
+            sheetExam.sections[+this.dataset.si].questions[+this.dataset.qi].line_spacing_mm = parseFloat(this.value) || 0;
+            scheduleSheetPreview();
+          });
+        });
+      }
+
+      document.getElementById("btn-sheet-back").addEventListener("click", showListView);
+      document.getElementById("btn-sheet-refresh").addEventListener("click", refreshSheetPreview);
+      document.getElementById("btn-sheet-reset").addEventListener("click", function () {
+        if (!sheetExam || !window.confirm("确定恢复所有非选择题的默认排版吗？（不影响题目和答案）")) return;
+        sheetExam.sheet_title = "";
+        (sheetExam.sections || []).forEach(function (sec) {
+          sec.hide_title = false;
+          sec.subtitle = "";
+          sec.row_height_mm = 0;
+          sec.item_gap_mm = 0;
+          (sec.questions || []).forEach(function (q) {
+            if (q.type !== "choice" && q.type !== "judge") {
+              q.custom_width_mm = 0;
+              q.force_new_line = false;
+              q.essay_topic = "";
+              q.essay_no_lines = false;
+              q.line_spacing_mm = 0;
+            }
+          });
+        });
+        renderSheetControls();
+        refreshSheetPreview();
+      });
+
+      document.getElementById("btn-sheet-save").addEventListener("click", function () {
+        if (!sheetExam) return;
+        var btn = this;
+        btn.disabled = true;
+        setAlert("sheet-status", "", "");
+        fetch("/api/exams", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(sheetExam)
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            btn.disabled = false;
+            if (!d || !d.ok) {
+              setAlert("sheet-status", "error", escapeHtml((d && d.error) || "保存失败"));
+              return;
+            }
+            sheetExam = JSON.parse(JSON.stringify(d.exam));
+            for (var i = 0; i < examsList.length; i++) {
+              if (examsList[i].id === d.exam.id) { examsList[i] = d.exam; break; }
+            }
+            renderExamsList();
+            setAlert("sheet-status", "ok", "答题卡排版已保存，预览和下载 PDF 均已生效。");
+          })
+          .catch(function () {
+            btn.disabled = false;
+            setAlert("sheet-status", "error", "网络错误，请重试。");
+          });
+      });
 
       function openEditor(examObj) {
         document.getElementById("list-view").style.display = "none";
@@ -1006,8 +1375,13 @@
               "ok",
               "已保存「" + escapeHtml(ex.title) + "」并生成矢量 PDF 答题卡！ " +
               '<a href="/api/exams/pdf?id=' + encodeURIComponent(ex.id) + '" target="_blank" style="color:#1E7B6D; font-weight:700; text-decoration:underline; margin:0 8px;">直接预览 PDF</a>' +
-              '<a href="/api/exams/pdf?id=' + encodeURIComponent(ex.id) + '&download=1" style="color:#1E7B6D; font-weight:700; text-decoration:underline;">下载 PDF 答题卡</a>'
+              '<a href="/api/exams/pdf?id=' + encodeURIComponent(ex.id) + '&download=1" style="color:#1E7B6D; font-weight:700; text-decoration:underline; margin-right:8px;">下载 PDF 答题卡</a>' +
+              '<button type="button" class="link-action" id="banner-open-sheet" style="color:#1E7B6D; font-weight:700; text-decoration:underline;">编辑答题卡（非选择题）</button>'
             );
+            var bannerBtn = document.getElementById("banner-open-sheet");
+            if (bannerBtn) {
+              bannerBtn.addEventListener("click", function () { openSheetEditor(ex); });
+            }
             loadExams();
           })
           .catch(function () {
