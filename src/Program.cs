@@ -667,15 +667,15 @@ namespace YingPiBao
 
                 if (method == "GET" && path == "/favicon.ico")
                 {
-                    ServeStaticFile(response, Path.Combine(_webDir, "favicon.ico"), "image/x-icon");
+                    ServeStaticFile(response, Path.Combine(_webDir, "favicon.ico"), "image/x-icon", "public, max-age=86400");
                 }
                 else if (method == "GET" && path == "/icon.png")
                 {
-                    ServeStaticFile(response, Path.Combine(_webDir, "icon.png"), "image/png");
+                    ServeStaticFile(response, Path.Combine(_webDir, "icon.png"), "image/png", "public, max-age=86400");
                 }
                 else if (method == "GET" && path == "/static/style.css")
                 {
-                    ServeStaticFile(response, Path.Combine(_webDir, "style.css"), "text/css; charset=utf-8");
+                    ServeStaticFile(response, Path.Combine(_webDir, "style.css"), "text/css; charset=utf-8", "no-cache, no-store, must-revalidate");
                 }
                 else if (method == "GET" && path == "/")
                 {
@@ -753,7 +753,7 @@ namespace YingPiBao
             }
         }
 
-        private static void ServeStaticFile(HttpListenerResponse response, string filePath, string contentType)
+        private static void ServeStaticFile(HttpListenerResponse response, string filePath, string contentType, string cacheControl)
         {
             if (!File.Exists(filePath))
             {
@@ -764,7 +764,7 @@ namespace YingPiBao
             response.StatusCode = 200;
             response.ContentType = contentType;
             response.ContentLength64 = data.Length;
-            response.Headers.Add("Cache-Control", "public, max-age=86400");
+            response.Headers.Add("Cache-Control", cacheControl);
             response.OutputStream.Write(data, 0, data.Length);
         }
 
@@ -1139,7 +1139,7 @@ namespace YingPiBao
                 "<title>英批宝 - " + HtmlEncode(title) + "</title>" +
                 "<link rel=\"icon\" href=\"/favicon.ico\" />" +
                 "<link rel=\"icon\" type=\"image/png\" href=\"/icon.png\" />" +
-                "<link rel=\"stylesheet\" href=\"/static/style.css\" />" +
+                "<link rel=\"stylesheet\" href=\"/static/style.css?v=3.1\" />" +
                 "</head><body>" +
                 "<header class=\"topbar\"><div class=\"topbar-inner\">" +
                 "<a class=\"brand\" href=\"/\"><img src=\"/icon.png\" alt=\"英批宝图标\" /><span class=\"brand-name\">英批宝</span></a>" +
