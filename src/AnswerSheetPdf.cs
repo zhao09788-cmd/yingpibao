@@ -141,7 +141,7 @@ namespace YingPiBao
                 {
                     int take = Math.Min(blockCapacity, objQuestions.Count - offset);
                     var slice = objQuestions.GetRange(offset, take);
-                    double neededH = Math.Max(66.0, rowsPerCol * 7.8 + 10.0);
+                    double neededH = Math.Max(60.0, rowsPerCol * 6.8 + 10.4);
 
                     if (offset > 0)
                     {
@@ -239,61 +239,60 @@ namespace YingPiBao
         private static void DrawMenkouOmrBlock(StringBuilder sb, double xFrame, double yFrame, List<ExamQuestion> questions, int rowsPerCol, bool drawStudentId)
         {
             double frameW = PrintableWidthMm; // 182 mm
-            double rowStep = 7.8;
-            double frameH = Math.Max(66.0, rowsPerCol * rowStep + 10.0);
+            double rowStep = 6.8;
+            double frameH = Math.Max(60.0, rowsPerCol * rowStep + 10.4);
+            double rx = 2.65;
+            double ry = 1.85;
 
-            // Top-right 3 Student ID hand-writing boxes directly ABOVE thick black outer frame
+            // Top-right 3 Student ID hand-writing boxes (3 x 10.0mm) directly ABOVE thick black outer frame
             double idBoxW = 30.0;
             double idBoxX = xFrame + frameW - idBoxW; // 166.0 mm
-            double idBoxH = 62.5;
+            double idBoxH = 54.0;
+            double stripW = 10.0;
 
             if (drawStudentId)
             {
-                double writeCellW = 9.0;
                 double writeCellH = 6.0;
-                double writeStartX = idBoxX + (idBoxW - writeCellW * 3.0) / 2.0; // 167.5 mm
                 double writeY = yFrame - 8.2;
-
                 for (int d = 0; d < 3; d++)
                 {
-                    DrawStrokeRectColor(sb, writeStartX + d * writeCellW, writeY, writeCellW, writeCellH, 0.55, "0.62 0.62 0.62");
+                    DrawStrokeRectColor(sb, idBoxX + d * stripW, writeY, stripW, writeCellH, 0.55, "0.62 0.62 0.62");
                 }
             }
 
-            // Thick sharp-corner outer black rectangle (门口易测 signature frame!)
-            DrawStrokeRect(sb, xFrame, yFrame, frameW, frameH, 2.4);
+            // Thick sharp-corner outer black rectangle (门口易测 signature frame)
+            DrawStrokeRect(sb, xFrame, yFrame, frameW, frameH, 2.5);
 
-            // Inner top-right separator lines & 3-col x 10-row circular Student ID bubbles
+            // Inner top-right separator lines & 3-col x 10-row flattened oval Student ID bubbles
+            // with crisp vertical divider lines between each digit strip!
             if (drawStudentId)
             {
                 DrawLine(sb, idBoxX, yFrame, idBoxX, yFrame + idBoxH, 1.15);
                 DrawLine(sb, idBoxX, yFrame + idBoxH, xFrame + frameW, yFrame + idBoxH, 1.15);
+                DrawLine(sb, idBoxX + stripW, yFrame, idBoxX + stripW, yFrame + idBoxH, 0.75);
+                DrawLine(sb, idBoxX + stripW * 2.0, yFrame, idBoxX + stripW * 2.0, yFrame + idBoxH, 0.75);
 
-                double writeCellW = 9.0;
-                double writeStartX = idBoxX + (idBoxW - writeCellW * 3.0) / 2.0;
-                double idRowStep = 5.85;
-                double idStartCY = yFrame + 4.9;
-                double idRadius = 2.35;
+                double idRowStep = 5.0;
+                double idStartCY = yFrame + 4.5;
 
                 for (int col = 0; col < 3; col++)
                 {
-                    double cx = writeStartX + col * writeCellW + writeCellW / 2.0;
+                    double cx = idBoxX + col * stripW + stripW / 2.0;
                     for (int digit = 0; digit <= 9; digit++)
                     {
                         double cy = idStartCY + digit * idRowStep;
-                        DrawCircle(sb, cx, cy, idRadius, 0.95);
-                        DrawCenteredAscii(sb, cx, cy + 0.92, digit.ToString(CultureInfo.InvariantCulture), 7.4, true);
+                        DrawEllipse(sb, cx, cy, rx, ry, 0.95);
+                        DrawCenteredAscii(sb, cx, cy + 0.85, digit.ToString(CultureInfo.InvariantCulture), 6.8, true);
                     }
                 }
             }
 
             // Left/Main area: objective questions in up to 4 vertical columns
             double objAreaX = xFrame + 2.5; // 16.5 mm
-            double objAreaW = 147.0;        // up to 163.5 mm (clean margin before idBoxX 166.0 mm)
+            double objAreaW = 147.0;
             double colPitch = objAreaW / 4.0; // 36.75 mm
-            double bubbleR = 2.35;
-            double bubblePitch = 6.6;
-            double firstRowCY = yFrame + 8.8;
+            double bubblePitch = 7.1;
+            double firstRowCY = yFrame + 8.4;
 
             int numCols = (questions.Count + rowsPerCol - 1) / rowsPerCol;
             if (numCols > 4) numCols = 4;
@@ -303,7 +302,6 @@ namespace YingPiBao
                 int startIdx = c * rowsPerCol;
                 int endIdx = Math.Min(questions.Count, startIdx + rowsPerCol);
 
-                // Compute uniform bubble count for this vertical column (门口易测 uses >=3, 4 when any 4-opt question is present)
                 int maxOptsInCol = 3;
                 for (int i = startIdx; i < endIdx; i++)
                 {
@@ -315,7 +313,7 @@ namespace YingPiBao
                 if (maxOptsInCol > 5) maxOptsInCol = 5;
 
                 double colX = objAreaX + c * colPitch;
-                double firstCircleCX = colX + 10.6;
+                double firstOvalCX = colX + 10.2;
 
                 for (int i = startIdx; i < endIdx; i++)
                 {
@@ -324,7 +322,7 @@ namespace YingPiBao
                     double cy = firstRowCY + r * rowStep;
 
                     string qNo = string.IsNullOrWhiteSpace(q.no) ? (i + 1).ToString(CultureInfo.InvariantCulture) : q.no.Trim();
-                    DrawRightAscii(sb, colX + 6.6, cy + 0.9, qNo, 7.6, false);
+                    DrawRightAscii(sb, colX + 6.2, cy + 0.88, qNo, 7.4, false);
 
                     var opts = (q.options != null && q.options.Count >= 2)
                         ? q.options
@@ -332,17 +330,17 @@ namespace YingPiBao
 
                     for (int s = 0; s < maxOptsInCol; s++)
                     {
-                        double cx = firstCircleCX + s * bubblePitch;
+                        double cx = firstOvalCX + s * bubblePitch;
                         if (s < opts.Count)
                         {
-                            DrawCircle(sb, cx, cy, bubbleR, 0.95);
+                            DrawEllipse(sb, cx, cy, rx, ry, 1.0);
                             string label = (opts[s] ?? "").Trim();
-                            DrawCenteredAscii(sb, cx, cy + 0.88, label, 7.0, true);
+                            DrawCenteredAscii(sb, cx, cy + 0.82, label, 6.6, true);
                         }
                         else
                         {
-                            // Unused bubble slot -> crossed-out circle ⊗ matching 门口易测 reference!
-                            DrawCrossedCircle(sb, cx, cy, bubbleR, 0.95);
+                            // Unused bubble slot -> crossed-out flattened oval
+                            DrawCrossedEllipse(sb, cx, cy, rx, ry, 1.0);
                         }
                     }
                 }
@@ -496,35 +494,38 @@ namespace YingPiBao
               .Append(Fmt(Mm(wMm))).Append(' ').Append(Fmt(Mm(hMm))).Append(" re S\n");
         }
 
-        private static void DrawCircle(StringBuilder sb, double cxMm, double cyMm, double rMm, double widthPt)
+        private static void DrawEllipse(StringBuilder sb, double cxMm, double cyMm, double rxMm, double ryMm, double widthPt)
         {
             double cx = Mm(cxMm);
             double cy = Y(cyMm);
-            double r = Mm(rMm);
-            double k = r * 0.55228475;
+            double rx = Mm(rxMm);
+            double ry = Mm(ryMm);
+            double kx = rx * 0.55228475;
+            double ky = ry * 0.55228475;
 
             sb.Append("0 G ").Append(Fmt(widthPt)).Append(" w ")
-              .Append(Fmt(cx + r)).Append(' ').Append(Fmt(cy)).Append(" m ")
-              .Append(Fmt(cx + r)).Append(' ').Append(Fmt(cy + k)).Append(' ')
-              .Append(Fmt(cx + k)).Append(' ').Append(Fmt(cy + r)).Append(' ')
-              .Append(Fmt(cx)).Append(' ').Append(Fmt(cy + r)).Append(" c ")
-              .Append(Fmt(cx - k)).Append(' ').Append(Fmt(cy + r)).Append(' ')
-              .Append(Fmt(cx - r)).Append(' ').Append(Fmt(cy + k)).Append(' ')
-              .Append(Fmt(cx - r)).Append(' ').Append(Fmt(cy)).Append(" c ")
-              .Append(Fmt(cx - r)).Append(' ').Append(Fmt(cy - k)).Append(' ')
-              .Append(Fmt(cx - k)).Append(' ').Append(Fmt(cy - r)).Append(' ')
-              .Append(Fmt(cx)).Append(' ').Append(Fmt(cy - r)).Append(" c ")
-              .Append(Fmt(cx + k)).Append(' ').Append(Fmt(cy - r)).Append(' ')
-              .Append(Fmt(cx + r)).Append(' ').Append(Fmt(cy - k)).Append(' ')
-              .Append(Fmt(cx + r)).Append(' ').Append(Fmt(cy)).Append(" c S\n");
+              .Append(Fmt(cx + rx)).Append(' ').Append(Fmt(cy)).Append(" m ")
+              .Append(Fmt(cx + rx)).Append(' ').Append(Fmt(cy + ky)).Append(' ')
+              .Append(Fmt(cx + kx)).Append(' ').Append(Fmt(cy + ry)).Append(' ')
+              .Append(Fmt(cx)).Append(' ').Append(Fmt(cy + ry)).Append(" c ")
+              .Append(Fmt(cx - kx)).Append(' ').Append(Fmt(cy + ry)).Append(' ')
+              .Append(Fmt(cx - rx)).Append(' ').Append(Fmt(cy + ky)).Append(' ')
+              .Append(Fmt(cx - rx)).Append(' ').Append(Fmt(cy)).Append(" c ")
+              .Append(Fmt(cx - rx)).Append(' ').Append(Fmt(cy - ky)).Append(' ')
+              .Append(Fmt(cx - kx)).Append(' ').Append(Fmt(cy - ry)).Append(' ')
+              .Append(Fmt(cx)).Append(' ').Append(Fmt(cy - ry)).Append(" c ")
+              .Append(Fmt(cx + kx)).Append(' ').Append(Fmt(cy - ry)).Append(' ')
+              .Append(Fmt(cx + rx)).Append(' ').Append(Fmt(cy - ky)).Append(' ')
+              .Append(Fmt(cx + rx)).Append(' ').Append(Fmt(cy)).Append(" c S\n");
         }
 
-        private static void DrawCrossedCircle(StringBuilder sb, double cxMm, double cyMm, double rMm, double widthPt)
+        private static void DrawCrossedEllipse(StringBuilder sb, double cxMm, double cyMm, double rxMm, double ryMm, double widthPt)
         {
-            DrawCircle(sb, cxMm, cyMm, rMm, widthPt);
-            double d = rMm * 0.70710678; // cos(45°) -> touches inner circle cleanly
-            DrawLine(sb, cxMm - d, cyMm - d, cxMm + d, cyMm + d, 0.85);
-            DrawLine(sb, cxMm - d, cyMm + d, cxMm + d, cyMm - d, 0.85);
+            DrawEllipse(sb, cxMm, cyMm, rxMm, ryMm, widthPt);
+            double dx = rxMm * 0.70710678;
+            double dy = ryMm * 0.70710678;
+            DrawLine(sb, cxMm - dx, cyMm - dy, cxMm + dx, cyMm + dy, 0.85);
+            DrawLine(sb, cxMm - dx, cyMm + dy, cxMm + dx, cyMm - dy, 0.85);
         }
 
         private static bool IsPureAscii(string text)
