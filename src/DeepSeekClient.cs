@@ -105,23 +105,90 @@ namespace YingPiBao
         }
     }
 
+    public static class ExamStructureValidator
+    {
+        public static int GetPhase(string qType)
+        {
+            string t = (qType ?? "").Trim().ToLowerInvariant();
+            if (t == "choice" || t == "judge") return 1;
+            if (t == "fill" || t == "short_answer") return 2;
+            if (t == "essay") return 3;
+            return 2;
+        }
+
+        public static bool ValidateOrder(List<ExamSection> sections, out string error)
+        {
+            error = null;
+            if (sections == null || sections.Count == 0)
+            {
+                error = "未识别到任何题目，已拒绝。";
+                return false;
+            }
+
+            int maxPhase = 0;
+            int totalCount = 0;
+            for (int i = 0; i < sections.Count; i++)
+            {
+                var sec = sections[i];
+                if (sec == null || sec.questions == null) continue;
+                for (int j = 0; j < sec.questions.Count; j++)
+                {
+                    var q = sec.questions[j];
+                    if (q == null) continue;
+                    int phase = GetPhase(q.type);
+                    totalCount++;
+                    if (totalCount == 1 && phase != 1)
+                    {
+                        error = "试卷题型顺序不符合要求：必须先选择题/判断题，再填空/简答题，最后作文题，已拒绝。";
+                        return false;
+                    }
+                    if (phase < maxPhase)
+                    {
+                        error = "试卷题型顺序不符合要求：必须先选择题/判断题，后填空/简答题，最后作文题（第 " + (q.no ?? totalCount.ToString()) + " 题顺序不符），已拒绝。";
+                        return false;
+                    }
+                    if (phase > maxPhase) maxPhase = phase;
+                }
+            }
+
+            if (totalCount == 0)
+            {
+                error = "未识别到有效题目，已拒绝。";
+                return false;
+            }
+            return true;
+        }
+    }
+
     public static class ExamPaperLocalParser
     {
         private static readonly Regex SectionHeaderRx = new Regex(
             @"^\s*(?:[一二三四五六七八九十]+[、.．]|(?:VIII|VII|VI|IV|IX|III|II|I|V|X)[.、．]|第[一二三四五六七八九十\d]+(?:部分|大题)|Part\s*[A-Z\d]+)\s*(.*)$",
             RegexOptions.IgnoreCase);
 
-        private static readonly Regex SlotRx = new Regex(
-            @"([（(][\s\u00A0\u3000._＿]*[）)]|[_＿]{2,})");
+        private static readonly Regex BracketSlotRx = new Regex(
+            @"[（(][\s\u00A0\u3000._＿]*[）)]");
+
+        private static readonly Regex BlankSlotRx = new Regex(
+            @"[_＿]{2,}");
 
         private static readonly Regex LeadingNumRx = new Regex(
             @"^\s*(\d{1,3})\s*[.．、）)]");
+
+        private static readonly Regex AfterBracketNumRx = new Regex(
+            @"^\s*(\d{1,3})\s*[.．、）)]");
+
+        private static readonly Regex InlineBeforeBlankNumRx = new Regex(
+            @"(\d{1,3})\s*[.．、]?\s*$");
+
+        private static readonly Regex OptionLabelRx = new Regex(
+            @"(?:^|[\s\u00A0\u3000])([A-E])\s*[.．、)）]");
 
         private static readonly Regex PerScoreRx = new Regex(
             @"每(?:小)?题\s*(\d+(?:\.\d+)?)\s*分");
 
         private static readonly Regex TotalScoreRx = new Regex(
-            @"(?:共|满分)\s*(\d+(?:\.\d+)?)\s*分|[（(]\s*(\d+(?:\.\d+)?)\s*分\s*[）)]");
+            @"(?:共|满分)\s*(\d+(?:\.\d+)?)\s*分|[（(]\s*(\d+(?:\.\d+)?)\s*[分☆]\s*[）)]");
 
         public static bool IsEssayTitle(string title)
         {
@@ -129,6 +196,42 @@ namespace YingPiBao
             string t = title.ToLowerInvariant();
             return t.Contains("作文") || t.Contains("书面表达") || t.Contains("写作") ||
                    t.Contains("小练笔") || t.Contains("writing") || t.Contains("composition");
+        }
+
+        private static List<string> DetectChoiceOptions(string[] lines, int lineIdx, string curLineRest)
+        {
+            var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Action<string> scan = delegate(string txt)
+            {
+                if (string.IsNullOrEmpty(txt)) return;
+                MatchCollection oms = OptionLabelRx.Matches(txt);
+                for (int m = 0; m < oms.Count; m++)
+                {
+                    found.Add(oms[m].Groups[1].Value.ToUpperInvariant());
+                }
+            };
+
+            scan(curLineRest);
+            int lookEnd = Math.Min(lines.Length - 1, lineIdx + 4);
+            for (int k = lineIdx + 1; k <= lookEnd; k++)
+            {
+                string lt = (lines[k] ?? "").Trim();
+                if (lt.Length == 0) continue;
+                if (SectionHeaderRx.IsMatch(lt) && lt.Length <= 80) break;
+                if (BracketSlotRx.IsMatch(lt)) break;
+                if (LeadingNumRx.IsMatch(lt) && !OptionLabelRx.IsMatch(lt)) break;
+                scan(lt);
+                if (found.Contains("D")) break;
+            }
+
+            if (found.Contains("A") && found.Contains("B"))
+            {
+                var res = new List<string> { "A", "B" };
+                if (found.Contains("C")) res.Add("C");
+                if (found.Contains("D")) res.Add("D");
+                return res;
+            }
+            return new List<string> { "A", "B", "C", "D" };
         }
 
         public static ParsePaperResult ParseLocally(string paperText)
@@ -163,7 +266,7 @@ namespace YingPiBao
                             no = autoNo.ToString(),
                             type = "essay",
                             options = new List<string>(),
-                            score = curTotalScore > 0 ? curTotalScore : 15,
+                            score = curTotalScore > 0 ? curTotalScore : 10,
                             lines = 10,
                             prompt_hint = "作文题无需输入答案",
                             answer = ""
@@ -219,83 +322,125 @@ namespace YingPiBao
 
                 if (curIsEssay) continue;
 
-                MatchCollection slotMatches = SlotRx.Matches(line);
-                if (slotMatches.Count == 0) continue;
-
-                if (curSec == null)
+                MatchCollection bracketMatches = BracketSlotRx.Matches(line);
+                if (bracketMatches.Count > 0)
                 {
-                    curSec = new ExamSection { title = "一、试题" };
-                    curIsEssay = false;
-                }
-
-                string secTitleLower = (curSec.title ?? "").ToLowerInvariant();
-                bool isJudgeSec = secTitleLower.Contains("判断") || secTitleLower.Contains("正误") || secTitleLower.Contains("true") || secTitleLower.Contains("false");
-                bool isShortSec = secTitleLower.Contains("简答") || secTitleLower.Contains("问答") || secTitleLower.Contains("连词成句") || secTitleLower.Contains("句型");
-
-                string leadNo = null;
-                Match lm = LeadingNumRx.Match(trimmed);
-                if (lm.Success) leadNo = lm.Groups[1].Value;
-
-                string hint = trimmed.Length > 28 ? trimmed.Substring(0, 28) + "..." : trimmed;
-
-                for (int s = 0; s < slotMatches.Count; s++)
-                {
-                    string tok = slotMatches[s].Value;
-                    bool isBracket = tok.StartsWith("(") || tok.StartsWith("（");
-                    string qType;
-                    List<string> opts = new List<string>();
-                    if (isBracket)
+                    // Choice/Judge line: ignore any ____ stem blanks on the same line!
+                    if (curSec == null)
                     {
-                        if (isJudgeSec)
+                        curSec = new ExamSection { title = "一、选择题" };
+                        curIsEssay = false;
+                    }
+
+                    string secTitleLower = (curSec.title ?? "").ToLowerInvariant();
+                    bool isJudgeSec = secTitleLower.Contains("判断") || secTitleLower.Contains("正误") || secTitleLower.Contains("true") || secTitleLower.Contains("false");
+                    string hint = trimmed.Length > 34 ? trimmed.Substring(0, 34) + "..." : trimmed;
+
+                    for (int b = 0; b < bracketMatches.Count; b++)
+                    {
+                        Match bm = bracketMatches[b];
+                        string qNo = null;
+
+                        // Check number immediately before bracket OR immediately after bracket
+                        string before = line.Substring(0, bm.Index);
+                        Match mBefore = InlineBeforeBlankNumRx.Match(before);
+                        if (mBefore.Success) qNo = mBefore.Groups[1].Value;
+
+                        if (string.IsNullOrEmpty(qNo))
                         {
-                            qType = "judge";
-                            opts.Add("T");
-                            opts.Add("F");
+                            string after = line.Substring(bm.Index + bm.Length);
+                            Match mAfter = AfterBracketNumRx.Match(after);
+                            if (mAfter.Success) qNo = mAfter.Groups[1].Value;
+                        }
+
+                        if (string.IsNullOrEmpty(qNo) && bracketMatches.Count == 1)
+                        {
+                            Match lm = LeadingNumRx.Match(trimmed);
+                            if (lm.Success) qNo = lm.Groups[1].Value;
+                        }
+
+                        if (string.IsNullOrEmpty(qNo))
+                        {
+                            qNo = autoNo.ToString();
+                            autoNo++;
                         }
                         else
                         {
-                            qType = "choice";
-                            opts.Add("A");
-                            opts.Add("B");
-                            opts.Add("C");
-                            opts.Add("D");
+                            int nVal;
+                            if (int.TryParse(qNo, out nVal) && nVal >= autoNo) autoNo = nVal + 1;
                         }
+
+                        string qType = isJudgeSec ? "judge" : "choice";
+                        List<string> opts = isJudgeSec
+                            ? new List<string> { "T", "F" }
+                            : DetectChoiceOptions(lines, i, line.Substring(bm.Index + bm.Length));
+
+                        curSec.questions.Add(new ExamQuestion
+                        {
+                            no = qNo,
+                            type = qType,
+                            options = opts,
+                            score = curPerScore > 0 ? curPerScore : 0,
+                            lines = 0,
+                            prompt_hint = hint,
+                            answer = ""
+                        });
                     }
-                    else
+                    continue;
+                }
+
+                // No empty choice/judge bracket -> check inline underlines (including passage fill-in-the-blank like 51.______ (travel))
+                MatchCollection blankMatches = BlankSlotRx.Matches(line);
+                if (blankMatches.Count == 0) continue;
+
+                if (curSec == null)
+                {
+                    curSec = new ExamSection { title = "一、填空题" };
+                    curIsEssay = false;
+                }
+
+                string fillSecLower = (curSec.title ?? "").ToLowerInvariant();
+                bool isShortSec = fillSecLower.Contains("简答") || fillSecLower.Contains("问答") || fillSecLower.Contains("连词成句") || fillSecLower.Contains("句型");
+
+                for (int s = 0; s < blankMatches.Count; s++)
+                {
+                    Match blm = blankMatches[s];
+                    string before = line.Substring(0, blm.Index);
+                    string qNo = null;
+                    Match mInline = InlineBeforeBlankNumRx.Match(before);
+                    if (mInline.Success)
                     {
-                        qType = isShortSec ? "short_answer" : "fill";
+                        qNo = mInline.Groups[1].Value;
+                    }
+                    else if (blankMatches.Count == 1)
+                    {
+                        Match lm = LeadingNumRx.Match(trimmed);
+                        if (lm.Success) qNo = lm.Groups[1].Value;
                     }
 
-                    string qNo;
-                    if (slotMatches.Count == 1 && !string.IsNullOrEmpty(leadNo))
-                    {
-                        qNo = leadNo;
-                        int nVal;
-                        if (int.TryParse(leadNo, out nVal) && nVal >= autoNo) autoNo = nVal + 1;
-                    }
-                    else if (slotMatches.Count > 1 && !string.IsNullOrEmpty(leadNo))
-                    {
-                        qNo = leadNo + "-" + (s + 1);
-                        if (s == 0)
-                        {
-                            int nVal;
-                            if (int.TryParse(leadNo, out nVal) && nVal >= autoNo) autoNo = nVal + 1;
-                        }
-                    }
-                    else
+                    if (string.IsNullOrEmpty(qNo))
                     {
                         qNo = autoNo.ToString();
                         autoNo++;
                     }
+                    else
+                    {
+                        int nVal;
+                        if (int.TryParse(qNo, out nVal) && nVal >= autoNo) autoNo = nVal + 1;
+                    }
+
+                    int hStart = Math.Max(0, blm.Index - 12);
+                    int hLen = Math.Min(line.Length - hStart, 36);
+                    string snippet = line.Substring(hStart, hLen).Trim();
 
                     curSec.questions.Add(new ExamQuestion
                     {
                         no = qNo,
-                        type = qType,
-                        options = opts,
+                        type = isShortSec ? "short_answer" : "fill",
+                        options = new List<string>(),
                         score = curPerScore > 0 ? curPerScore : 0,
                         lines = 0,
-                        prompt_hint = hint,
+                        prompt_hint = snippet,
                         answer = ""
                     });
                 }
@@ -305,7 +450,15 @@ namespace YingPiBao
 
             if (result.sections.Count == 0)
             {
-                result.error = "未能从试卷中自动识别出括号（ ）或横线 ____，你可以尝试「AI 自动拆题」或手动添加题目。";
+                result.error = "未能从试卷中自动识别出括号（ ）或横线 ____，你可以尝试「AI 自动识别」或手动添加题目。";
+                return result;
+            }
+
+            string orderErr;
+            if (!ExamStructureValidator.ValidateOrder(result.sections, out orderErr))
+            {
+                result.ok = false;
+                result.error = orderErr;
                 return result;
             }
 
@@ -712,12 +865,14 @@ namespace YingPiBao
                 "JSON 结构必须为：\n" +
                 "{\"sections\":[{\"title\":\"一、单项选择\",\"questions\":[{\"no\":\"1\",\"type\":\"choice\",\"options\":[\"A\",\"B\",\"C\",\"D\"],\"score\":2,\"lines\":0,\"prompt_hint\":\"简短题干提示(10-28字)\",\"answer\":\"\"}]}]}\n" +
                 "规则：\n" +
-                "1. type 只能是以下 5 个值之一：choice（选择题）、judge（判断题）、fill（填空题/翻译填词/完成句子/补全对话）、short_answer（简答/问答/句型转换）、essay（作文/书面表达）。\n" +
-                "2. choice 的 options 填选项字母数组（通常 [\"A\",\"B\",\"C\",\"D\"]，若有3个选项则 [\"A\",\"B\",\"C\"]）；judge 的 options 填 [\"T\",\"F\"]；其他题型 options 填 []。\n" +
-                "3. score 为每小题分值（数字）。若试卷标明了大题总分但没标小题分值，请按小题数量合理均分。\n" +
-                "4. essay 题的 lines 填建议作答行数（通常 8-12，默认 10），其他题型 lines 填 0。\n" +
-                "5. answer 一律留空字符串 \"\"，由教师亲自录入。\n" +
-                "6. 保留原试卷大题顺序与小题题号（如 \"1\",\"2\"...），完整拆出每一道小题，不要遗漏。";
+                "1. type 只能是以下 5 个值之一：choice（选择题）、judge（判断题）、fill（填空题/短文填空/完成句子/补全对话）、short_answer（简答/问答/句型转换）、essay（作文/书面表达）。\n" +
+                "2. 如果一道选择题同时有括号 ( ) 和题干中的横线 ____（例如 ( ) 21. My grandpa ____ in a small village.），只输出 1 道 choice 题，严禁把题干中的横线拆成额外的 fill 题！\n" +
+                "3. choice 的 options 必须严格按实际选项个数填写（2个选项填 [\"A\",\"B\"]，3个填 [\"A\",\"B\",\"C\"]，4个填 [\"A\",\"B\",\"C\",\"D\"]）；judge 的 options 填 [\"T\",\"F\"]；其他题型 options 填 []。\n" +
+                "4. 短文填空段落中句内编号横线（如 people 51.____ (travel) ... They 52.____ (make)）必须逐个拆为独立的 fill 小题，严格保留原题号（51、52...）。\n" +
+                "5. score 为每小题分值（数字）。若试卷标明了大题总分但没标小题分值，请按小题数量合理均分。\n" +
+                "6. essay 题的 lines 填建议作答行数（默认 10），其他题型 lines 填 0。\n" +
+                "7. answer 一律留空字符串 \"\"，由教师亲自录入。\n" +
+                "8. 保留原试卷大题顺序与小题题号，完整拆出每一道小题，不要遗漏。";
 
             string userPrompt = "考试名称：" + (string.IsNullOrWhiteSpace(examTitle) ? "英语测验" : examTitle.Trim()) + "\n\n试卷内容：\n" + text;
 
@@ -801,6 +956,15 @@ namespace YingPiBao
                 if (result.sections.Count == 0)
                 {
                     result.error = "AI 未能识别出有效题目，请重试或手动添加。";
+                    return result;
+                }
+
+                string orderErr;
+                if (!ExamStructureValidator.ValidateOrder(result.sections, out orderErr))
+                {
+                    result.ok = false;
+                    result.paper_text = text;
+                    result.error = orderErr;
                     return result;
                 }
 

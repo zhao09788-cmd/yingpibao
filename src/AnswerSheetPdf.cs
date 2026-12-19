@@ -19,7 +19,7 @@ namespace YingPiBao
         private const double LeftMarginMm = 14.0;
         private const double RightMarginMm = 14.0;
         private const double PrintableWidthMm = PageWidthMm - LeftMarginMm - RightMarginMm; // 182 mm
-        private const double MaxContentYMm = 278.0;
+        private const double MaxContentYMm = 281.0;
 
         private static readonly object FontLock = new object();
         private static FontFamily _cachedCjkFamily;
@@ -48,18 +48,17 @@ namespace YingPiBao
         public static double EstimateFillWidthMm(string answer)
         {
             string a = (answer ?? "").Trim();
-            if (a.Length == 0) return 38.0;
+            if (a.Length == 0) return 32.0;
             double w = 0.0;
             for (int i = 0; i < a.Length; i++)
             {
                 char c = a[i];
-                if (c == ' ' || c == '\t') w += 2.4;
-                else if (c > 127) w += 6.2;
-                else w += 3.4;
+                if (c == ' ' || c == '\t') w += 2.3;
+                else if (c > 127) w += 6.0;
+                else w += 3.2;
             }
-            // Extra handwriting margin so students write comfortably without crossing boundaries
-            w += 12.0;
-            if (w < 24.0) w = 24.0;
+            w += 10.0;
+            if (w < 22.0) w = 22.0;
             return Math.Round(w, 1);
         }
 
@@ -67,93 +66,163 @@ namespace YingPiBao
         {
             var pages = new List<StringBuilder>();
             StringBuilder cur = StartNewPage(pages);
-            double y = 17.5;
 
-            // 1. Centered exam title (NO instructions/tips/clutter!)
-            string title = (exam != null && !string.IsNullOrWhiteSpace(exam.title)) ? exam.title.Trim() : "英语测验答题卡";
-            DrawCenteredMixedText(cur, PageWidthMm / 2.0, y, title, 16.0, true);
-            y += 12.0;
+            // Split questions into 3 strict phases:
+            // Phase 1: choice / judge -> 门口易测 OMR block
+            // Phase 2: fill / short_answer -> boxless side-by-side underlines below frame
+            // Phase 3: essay -> clean writing area at bottom
+            var objQuestions = new List<ExamQuestion>();
+            var subSections = new List<ExamSection>();
+            var essaySections = new List<ExamSection>();
 
-            // 2. Below title: 班级在左（有横线），姓名在右（没有横线）
-            DrawMixedText(cur, LeftMarginMm + 2.0, y, "班级：", 11.0, false);
-            DrawLine(cur, LeftMarginMm + 14.5, y + 1.0, LeftMarginMm + 56.5, y + 1.0, 0.75);
-
-            DrawMixedText(cur, 124.0, y, "姓名：", 11.0, false);
-            // Intentionally NO underline after 姓名！
-
-            y += 8.0;
-
-            // 3. 3-digit Student ID OMR bubble shading block (compact, high-precision)
-            DrawStudentIdBlock(cur, LeftMarginMm, y);
-            y += 24.5;
-
-            // Subtle horizontal rule separating header from answer sections
-            DrawLine(cur, LeftMarginMm, y, PageWidthMm - RightMarginMm, y, 0.6);
-            y += 6.5;
-
-            // 4. Sections
-            var sections = (exam != null && exam.sections != null) ? exam.sections : new List<ExamSection>();
-            for (int si = 0; si < sections.Count; si++)
+            if (exam != null && exam.sections != null)
             {
-                var sec = sections[si];
-                if (sec == null || sec.questions == null || sec.questions.Count == 0) continue;
+                for (int si = 0; si < exam.sections.Count; si++)
+                {
+                    var sec = exam.sections[si];
+                    if (sec == null || sec.questions == null || sec.questions.Count == 0) continue;
 
-                // Ensure section header fits with at least first row
-                double minHeaderNeed = 19.0;
-                if (y + minHeaderNeed > MaxContentYMm)
+                    var secSub = new ExamSection { title = sec.title };
+                    var secEssay = new ExamSection { title = sec.title };
+
+                    for (int qi = 0; qi < sec.questions.Count; qi++)
+                    {
+                        var q = sec.questions[qi];
+                        if (q == null) continue;
+                        int phase = ExamStructureValidator.GetPhase(q.type);
+                        if (phase == 1) objQuestions.Add(q);
+                        else if (phase == 2) secSub.questions.Add(q);
+                        else secEssay.questions.Add(q);
+                    }
+
+                    if (secSub.questions.Count > 0) subSections.Add(secSub);
+                    if (secEssay.questions.Count > 0) essaySections.Add(secEssay);
+                }
+            }
+
+            // 1. Clean Top Header (NO exam tips / instructions / clutter)
+            string title = (exam != null && !string.IsNullOrWhiteSpace(exam.title)) ? exam.title.Trim() : "英语测验答题卡";
+            double titleWidthMm = EstimateTextWidthMm(title, 12.5, true);
+            double headerBottomY;
+
+            if (titleWidthMm <= 92.0)
+            {
+                // Single crisp row matching 门口易测 reference PDF:
+                // <Title>  班级：________   姓名：
+                double yHdr = 15.0;
+                DrawMixedText(cur, LeftMarginMm, yHdr, title, 12.5, true);
+                double clsX = LeftMarginMm + titleWidthMm + 7.5;
+                DrawMixedText(cur, clsX, yHdr, "班级：", 11.0, false);
+                DrawLine(cur, clsX + 12.0, yHdr + 1.0, clsX + 36.0, yHdr + 1.0, 0.75);
+                DrawMixedText(cur, clsX + 41.5, yHdr, "姓名：", 11.0, false);
+                // Intentionally NO underline after 姓名！
+                headerBottomY = 19.5;
+            }
+            else
+            {
+                // Long title: centered title row + 班级（左有横线） / 姓名（右无横线）
+                DrawCenteredMixedText(cur, PageWidthMm / 2.0, 14.0, title, 13.5, true);
+                double y2 = 23.5;
+                DrawMixedText(cur, LeftMarginMm, y2, "班级：", 11.0, false);
+                DrawLine(cur, LeftMarginMm + 12.5, y2 + 1.0, LeftMarginMm + 42.5, y2 + 1.0, 0.75);
+                DrawMixedText(cur, 126.0, y2, "姓名：", 11.0, false);
+                headerBottomY = 27.5;
+            }
+
+            // 2. 门口易测 OMR Block (thick black sharp rectangle + 3-col x 10-row circular ID + vertical objective columns)
+            double y = headerBottomY + 10.0;
+            if (objQuestions.Count > 0)
+            {
+                int rowsPerCol = objQuestions.Count <= 48 ? 12 : 15;
+                int blockCapacity = rowsPerCol * 4;
+                int offset = 0;
+
+                while (offset < objQuestions.Count)
+                {
+                    int take = Math.Min(blockCapacity, objQuestions.Count - offset);
+                    var slice = objQuestions.GetRange(offset, take);
+                    double neededH = Math.Max(66.0, rowsPerCol * 7.8 + 10.0);
+
+                    if (offset > 0)
+                    {
+                        cur = StartNewPage(pages);
+                        y = 22.0;
+                    }
+
+                    DrawMenkouOmrBlock(cur, LeftMarginMm, y, slice, rowsPerCol, offset == 0);
+                    y += neededH + 9.5;
+                    offset += take;
+                }
+            }
+
+            // 3. Fill-in-the-blank & Short Answer sections (NO outer box, side-by-side dynamic underlines)
+            for (int si = 0; si < subSections.Count; si++)
+            {
+                var sec = subSections[si];
+                if (y + 18.0 > MaxContentYMm)
                 {
                     cur = StartNewPage(pages);
                     y = 18.0;
                 }
 
-                string secTitle = string.IsNullOrWhiteSpace(sec.title) ? "答题区" : sec.title.Trim();
+                string secTitle = string.IsNullOrWhiteSpace(sec.title) ? "填空题" : sec.title.Trim();
                 DrawMixedText(cur, LeftMarginMm, y, secTitle, 10.5, true);
-                y += 6.5;
+                y += 6.2;
 
-                // Group contiguous questions of same rendering category inside a section
                 int idx = 0;
                 while (idx < sec.questions.Count)
                 {
-                    string qType = (sec.questions[idx].type ?? "choice").ToLowerInvariant();
-                    var group = new List<ExamQuestion>();
-                    while (idx < sec.questions.Count && ((sec.questions[idx].type ?? "choice").ToLowerInvariant() == qType))
+                    string qType = (sec.questions[idx].type ?? "fill").ToLowerInvariant();
+                    var grp = new List<ExamQuestion>();
+                    while (idx < sec.questions.Count && ((sec.questions[idx].type ?? "fill").ToLowerInvariant() == qType))
                     {
-                        group.Add(sec.questions[idx]);
+                        grp.Add(sec.questions[idx]);
                         idx++;
                     }
-
-                    if (qType == "choice" || qType == "judge")
+                    if (qType == "short_answer")
                     {
-                        y = RenderOmrGroup(pages, ref cur, y, group, qType == "judge");
-                    }
-                    else if (qType == "fill")
-                    {
-                        y = RenderFillGroup(pages, ref cur, y, group);
-                    }
-                    else if (qType == "short_answer")
-                    {
-                        y = RenderShortAnswerGroup(pages, ref cur, y, group);
-                    }
-                    else if (qType == "essay")
-                    {
-                        y = RenderEssayGroup(pages, ref cur, y, group);
+                        y = RenderShortAnswerGroup(pages, ref cur, y, grp);
                     }
                     else
                     {
-                        y = RenderFillGroup(pages, ref cur, y, group);
+                        y = RenderFillGroup(pages, ref cur, y, grp);
                     }
                 }
-
-                y += 4.5;
+                y += 3.0;
             }
 
-            // Footer page numbering only when multiple pages
-            if (pages.Count > 1)
+            // 4. Essay sections (NO outer box, clean writing lines)
+            for (int ei = 0; ei < essaySections.Count; ei++)
             {
-                for (int p = 0; p < pages.Count; p++)
+                var sec = essaySections[ei];
+                if (y + 24.0 > MaxContentYMm)
                 {
-                    string pgText = "第 " + (p + 1) + " 页 / 共 " + pages.Count + " 页";
-                    DrawCenteredMixedText(pages[p], PageWidthMm / 2.0, 289.0, pgText, 8.5, false);
+                    cur = StartNewPage(pages);
+                    y = 18.0;
+                }
+
+                string secTitle = string.IsNullOrWhiteSpace(sec.title) ? "书面表达" : sec.title.Trim();
+                DrawMixedText(cur, LeftMarginMm, y, secTitle, 10.5, true);
+                y += 6.0;
+
+                for (int qi = 0; qi < sec.questions.Count; qi++)
+                {
+                    var q = sec.questions[qi];
+                    int lineCount = q.lines > 0 ? q.lines : 10;
+                    if (lineCount < 4) lineCount = 4;
+                    if (lineCount > 24) lineCount = 24;
+
+                    for (int ln = 0; ln < lineCount; ln++)
+                    {
+                        if (y + 9.8 > MaxContentYMm)
+                        {
+                            cur = StartNewPage(pages);
+                            y = 18.0;
+                        }
+                        DrawLine(cur, LeftMarginMm, y + 7.2, PageWidthMm - RightMarginMm, y + 7.2, 0.55);
+                        y += 9.8;
+                    }
+                    y += 2.5;
                 }
             }
 
@@ -163,102 +232,127 @@ namespace YingPiBao
         private static StringBuilder StartNewPage(List<StringBuilder> pages)
         {
             var sb = new StringBuilder(4096);
-            // 4 corner fiducial alignment marks (solid black 4.5mm x 4.5mm) on every page
-            double m = 4.5;
-            DrawFilledRect(sb, 7.5, 7.5, m, m);
-            DrawFilledRect(sb, PageWidthMm - 7.5 - m, 7.5, m, m);
-            DrawFilledRect(sb, 7.5, PageHeightMm - 7.5 - m, m, m);
-            DrawFilledRect(sb, PageWidthMm - 7.5 - m, PageHeightMm - 7.5 - m, m, m);
             pages.Add(sb);
             return sb;
         }
 
-        private static void DrawStudentIdBlock(StringBuilder sb, double x, double y)
+        private static void DrawMenkouOmrBlock(StringBuilder sb, double xFrame, double yFrame, List<ExamQuestion> questions, int rowsPerCol, bool drawStudentId)
         {
-            // Clean label on left + 3 rows (百位 / 十位 / 个位) each with handwriting box + [0]..[9] OMR bubbles
-            DrawMixedText(sb, x + 2.0, y + 11.2, "学号", 10.5, true);
+            double frameW = PrintableWidthMm; // 182 mm
+            double rowStep = 7.8;
+            double frameH = Math.Max(66.0, rowsPerCol * rowStep + 10.0);
 
-            string[] rowLabels = new string[] { "百位", "十位", "个位" };
-            double rowStartX = x + 15.0;
-            double digitBoxX = rowStartX + 10.0;
-            double bubbleStartX = digitBoxX + 13.0;
-            double bubbleW = 8.8;
-            double bubbleH = 4.2;
-            double bubbleGap = 3.8;
-            double rowPitch = 7.0;
+            // Top-right 3 Student ID hand-writing boxes directly ABOVE thick black outer frame
+            double idBoxW = 30.0;
+            double idBoxX = xFrame + frameW - idBoxW; // 166.0 mm
+            double idBoxH = 62.5;
 
-            for (int r = 0; r < 3; r++)
+            if (drawStudentId)
             {
-                double ry = y + 1.5 + r * rowPitch;
-                DrawMixedText(sb, rowStartX, ry + 3.4, rowLabels[r], 8.5, false);
+                double writeCellW = 9.0;
+                double writeCellH = 6.0;
+                double writeStartX = idBoxX + (idBoxW - writeCellW * 3.0) / 2.0; // 167.5 mm
+                double writeY = yFrame - 8.2;
 
-                // Small handwriting digit box (clean square for human reference)
-                DrawStrokeRect(sb, digitBoxX, ry - 0.5, 7.5, 5.2, 0.55);
-
-                // 10 shading bubbles [0]..[9]
-                for (int d = 0; d <= 9; d++)
+                for (int d = 0; d < 3; d++)
                 {
-                    double bx = bubbleStartX + d * (bubbleW + bubbleGap);
-                    DrawRoundedRect(sb, bx, ry, bubbleW, bubbleH, 1.0, 0.6);
-                    DrawCenteredAscii(sb, bx + bubbleW / 2.0, ry + 3.05, d.ToString(CultureInfo.InvariantCulture), 7.5, false);
-                }
-            }
-        }
-
-        private static double RenderOmrGroup(List<StringBuilder> pages, ref StringBuilder cur, double y, List<ExamQuestion> questions, bool isJudge)
-        {
-            int perRow = 4;
-            double colPitch = PrintableWidthMm / perRow; // 45.5 mm
-            double rowHeight = 7.4;
-            double bubbleW = isJudge ? 7.6 : 6.8;
-            double bubbleH = 3.9;
-            double bubbleGap = isJudge ? 2.4 : 1.5;
-
-            for (int i = 0; i < questions.Count; i++)
-            {
-                int col = i % perRow;
-                if (col == 0 && y + rowHeight > MaxContentYMm)
-                {
-                    cur = StartNewPage(pages);
-                    y = 18.0;
-                }
-
-                var q = questions[i];
-                double qx = LeftMarginMm + col * colPitch;
-                string numLabel = (string.IsNullOrWhiteSpace(q.no) ? (i + 1).ToString() : q.no.Trim()) + ".";
-                DrawRightAscii(cur, qx + 7.5, y + 3.2, numLabel, 9.0, true);
-
-                var opts = (q.options != null && q.options.Count >= 2)
-                    ? q.options
-                    : (isJudge ? new List<string> { "T", "F" } : new List<string> { "A", "B", "C", "D" });
-
-                double bxStart = qx + 9.4;
-                for (int o = 0; o < opts.Count && o < 5; o++)
-                {
-                    double bx = bxStart + o * (bubbleW + bubbleGap);
-                    DrawRoundedRect(cur, bx, y + 0.1, bubbleW, bubbleH, 0.9, 0.6);
-                    string optTxt = opts[o].Trim();
-                    DrawCenteredAscii(cur, bx + bubbleW / 2.0, y + 3.05, optTxt, 7.2, false);
-                }
-
-                if (col == perRow - 1 || i == questions.Count - 1)
-                {
-                    y += rowHeight;
+                    DrawStrokeRectColor(sb, writeStartX + d * writeCellW, writeY, writeCellW, writeCellH, 0.55, "0.62 0.62 0.62");
                 }
             }
 
-            return y;
+            // Thick sharp-corner outer black rectangle (门口易测 signature frame!)
+            DrawStrokeRect(sb, xFrame, yFrame, frameW, frameH, 2.4);
+
+            // Inner top-right separator lines & 3-col x 10-row circular Student ID bubbles
+            if (drawStudentId)
+            {
+                DrawLine(sb, idBoxX, yFrame, idBoxX, yFrame + idBoxH, 1.15);
+                DrawLine(sb, idBoxX, yFrame + idBoxH, xFrame + frameW, yFrame + idBoxH, 1.15);
+
+                double writeCellW = 9.0;
+                double writeStartX = idBoxX + (idBoxW - writeCellW * 3.0) / 2.0;
+                double idRowStep = 5.85;
+                double idStartCY = yFrame + 4.9;
+                double idRadius = 2.35;
+
+                for (int col = 0; col < 3; col++)
+                {
+                    double cx = writeStartX + col * writeCellW + writeCellW / 2.0;
+                    for (int digit = 0; digit <= 9; digit++)
+                    {
+                        double cy = idStartCY + digit * idRowStep;
+                        DrawCircle(sb, cx, cy, idRadius, 0.95);
+                        DrawCenteredAscii(sb, cx, cy + 0.92, digit.ToString(CultureInfo.InvariantCulture), 7.4, true);
+                    }
+                }
+            }
+
+            // Left/Main area: objective questions in up to 4 vertical columns
+            double objAreaX = xFrame + 2.5; // 16.5 mm
+            double objAreaW = 147.0;        // up to 163.5 mm (clean margin before idBoxX 166.0 mm)
+            double colPitch = objAreaW / 4.0; // 36.75 mm
+            double bubbleR = 2.35;
+            double bubblePitch = 6.6;
+            double firstRowCY = yFrame + 8.8;
+
+            int numCols = (questions.Count + rowsPerCol - 1) / rowsPerCol;
+            if (numCols > 4) numCols = 4;
+
+            for (int c = 0; c < numCols; c++)
+            {
+                int startIdx = c * rowsPerCol;
+                int endIdx = Math.Min(questions.Count, startIdx + rowsPerCol);
+
+                // Compute uniform bubble count for this vertical column (门口易测 uses >=3, 4 when any 4-opt question is present)
+                int maxOptsInCol = 3;
+                for (int i = startIdx; i < endIdx; i++)
+                {
+                    int cnt = (questions[i].options != null && questions[i].options.Count >= 2)
+                        ? questions[i].options.Count
+                        : (questions[i].type == "judge" ? 2 : 4);
+                    if (cnt > maxOptsInCol) maxOptsInCol = cnt;
+                }
+                if (maxOptsInCol > 5) maxOptsInCol = 5;
+
+                double colX = objAreaX + c * colPitch;
+                double firstCircleCX = colX + 10.6;
+
+                for (int i = startIdx; i < endIdx; i++)
+                {
+                    int r = i - startIdx;
+                    var q = questions[i];
+                    double cy = firstRowCY + r * rowStep;
+
+                    string qNo = string.IsNullOrWhiteSpace(q.no) ? (i + 1).ToString(CultureInfo.InvariantCulture) : q.no.Trim();
+                    DrawRightAscii(sb, colX + 6.6, cy + 0.9, qNo, 7.6, false);
+
+                    var opts = (q.options != null && q.options.Count >= 2)
+                        ? q.options
+                        : (q.type == "judge" ? new List<string> { "T", "F" } : new List<string> { "A", "B", "C", "D" });
+
+                    for (int s = 0; s < maxOptsInCol; s++)
+                    {
+                        double cx = firstCircleCX + s * bubblePitch;
+                        if (s < opts.Count)
+                        {
+                            DrawCircle(sb, cx, cy, bubbleR, 0.95);
+                            string label = (opts[s] ?? "").Trim();
+                            DrawCenteredAscii(sb, cx, cy + 0.88, label, 7.0, true);
+                        }
+                        else
+                        {
+                            // Unused bubble slot -> crossed-out circle ⊗ matching 门口易测 reference!
+                            DrawCrossedCircle(sb, cx, cy, bubbleR, 0.95);
+                        }
+                    }
+                }
+            }
         }
 
         private static double RenderFillGroup(List<StringBuilder> pages, ref StringBuilder cur, double y, List<ExamQuestion> questions)
         {
-            // Highest OCR precision style:
-            // - NO outer border or surrounding box on any blank!
-            // - Dynamic underline length strictly scaled from answer length.
-            // - Greedy side-by-side packing when blanks fit on one row.
-            // - Generous vertical spacing (12.5mm) so ascenders/descenders never touch neighboring rows.
-            double rowHeight = 12.5;
-            double gapBetweenItems = 8.5;
+            double rowHeight = 11.5;
+            double gapBetweenItems = 6.5;
             double maxSingleLineMm = 166.0;
             double curX = LeftMarginMm;
             bool rowHasItem = false;
@@ -266,13 +360,12 @@ namespace YingPiBao
             for (int i = 0; i < questions.Count; i++)
             {
                 var q = questions[i];
-                string numLabel = (string.IsNullOrWhiteSpace(q.no) ? (i + 1).ToString() : q.no.Trim()) + ".";
-                double numWidthMm = MeasureAsciiWidthMm(numLabel, 9.5, true) + 2.5;
+                string numLabel = string.IsNullOrWhiteSpace(q.no) ? (i + 1).ToString(CultureInfo.InvariantCulture) : q.no.Trim();
+                double numWidthMm = MeasureAsciiWidthMm(numLabel, 9.5, false) + 1.4;
                 double rawBlankMm = EstimateFillWidthMm(q.answer);
 
                 if (rawBlankMm > maxSingleLineMm)
                 {
-                    // Multi-line full-width fill answer (still zero outer box!)
                     if (rowHasItem)
                     {
                         y += rowHeight;
@@ -281,7 +374,6 @@ namespace YingPiBao
                     }
                     int linesNeeded = (int)Math.Ceiling(rawBlankMm / maxSingleLineMm);
                     if (linesNeeded > 3) linesNeeded = 3;
-
                     for (int ln = 0; ln < linesNeeded; ln++)
                     {
                         if (y + rowHeight > MaxContentYMm)
@@ -291,13 +383,9 @@ namespace YingPiBao
                         }
                         if (ln == 0)
                         {
-                            DrawMixedText(cur, LeftMarginMm, y + 6.5, numLabel, 9.5, true);
-                            DrawLine(cur, LeftMarginMm + numWidthMm, y + 7.5, PageWidthMm - RightMarginMm, y + 7.5, 0.8);
+                            DrawMixedText(cur, LeftMarginMm, y + 6.2, numLabel, 9.5, false);
                         }
-                        else
-                        {
-                            DrawLine(cur, LeftMarginMm + numWidthMm, y + 7.5, PageWidthMm - RightMarginMm, y + 7.5, 0.8);
-                        }
+                        DrawLine(cur, LeftMarginMm + numWidthMm, y + 6.8, PageWidthMm - RightMarginMm, y + 6.8, 0.65);
                         y += rowHeight;
                     }
                     continue;
@@ -320,31 +408,28 @@ namespace YingPiBao
                 }
 
                 double drawX = rowHasItem ? (curX + gapBetweenItems) : curX;
-                DrawMixedText(cur, drawX, y + 6.5, numLabel, 9.5, true);
-                DrawLine(cur, drawX + numWidthMm, y + 7.5, drawX + numWidthMm + rawBlankMm, y + 7.5, 0.8);
+                DrawMixedText(cur, drawX, y + 6.2, numLabel, 9.5, false);
+                DrawLine(cur, drawX + numWidthMm, y + 6.8, drawX + numWidthMm + rawBlankMm, y + 6.8, 0.65);
 
                 curX = drawX + itemTotalMm;
                 rowHasItem = true;
             }
 
-            if (rowHasItem)
-            {
-                y += rowHeight;
-            }
+            if (rowHasItem) y += rowHeight;
             return y;
         }
 
         private static double RenderShortAnswerGroup(List<StringBuilder> pages, ref StringBuilder cur, double y, List<ExamQuestion> questions)
         {
-            double rowHeight = 11.5;
-            double usableW = PrintableWidthMm - 12.0;
+            double rowHeight = 11.2;
+            double usableW = PrintableWidthMm - 10.0;
 
             for (int i = 0; i < questions.Count; i++)
             {
                 var q = questions[i];
-                string numLabel = (string.IsNullOrWhiteSpace(q.no) ? (i + 1).ToString() : q.no.Trim()) + ".";
-                double numWidthMm = MeasureAsciiWidthMm(numLabel, 9.5, true) + 2.5;
-                double needW = Math.Max(80.0, EstimateFillWidthMm(q.answer));
+                string numLabel = string.IsNullOrWhiteSpace(q.no) ? (i + 1).ToString(CultureInfo.InvariantCulture) : q.no.Trim();
+                double numWidthMm = MeasureAsciiWidthMm(numLabel, 9.5, false) + 1.8;
+                double needW = Math.Max(75.0, EstimateFillWidthMm(q.answer));
                 int linesNeeded = (int)Math.Ceiling(needW / usableW);
                 if (linesNeeded < 1) linesNeeded = 1;
                 if (linesNeeded > 4) linesNeeded = 4;
@@ -358,41 +443,15 @@ namespace YingPiBao
                     }
                     if (ln == 0)
                     {
-                        DrawMixedText(cur, LeftMarginMm, y + 6.2, numLabel, 9.5, true);
+                        DrawMixedText(cur, LeftMarginMm, y + 6.0, numLabel, 9.5, false);
                     }
                     double lineEnd = (linesNeeded == 1 && needW < PrintableWidthMm - numWidthMm)
                         ? (LeftMarginMm + numWidthMm + needW)
                         : (PageWidthMm - RightMarginMm);
-                    DrawLine(cur, LeftMarginMm + numWidthMm, y + 7.2, lineEnd, y + 7.2, 0.75);
+                    DrawLine(cur, LeftMarginMm + numWidthMm, y + 6.6, lineEnd, y + 6.6, 0.65);
                     y += rowHeight;
                 }
-                y += 1.5;
-            }
-
-            return y;
-        }
-
-        private static double RenderEssayGroup(List<StringBuilder> pages, ref StringBuilder cur, double y, List<ExamQuestion> questions)
-        {
-            double linePitch = 10.0;
-            for (int i = 0; i < questions.Count; i++)
-            {
-                var q = questions[i];
-                int lineCount = q.lines > 0 ? q.lines : 10;
-                if (lineCount < 4) lineCount = 4;
-                if (lineCount > 24) lineCount = 24;
-
-                for (int ln = 0; ln < lineCount; ln++)
-                {
-                    if (y + linePitch > MaxContentYMm)
-                    {
-                        cur = StartNewPage(pages);
-                        y = 18.0;
-                    }
-                    DrawLine(cur, LeftMarginMm, y + 7.0, PageWidthMm - RightMarginMm, y + 7.0, 0.65);
-                    y += linePitch;
-                }
-                y += 3.0;
+                y += 1.2;
             }
             return y;
         }
@@ -421,51 +480,51 @@ namespace YingPiBao
               .Append(Fmt(Mm(x2Mm))).Append(' ').Append(Fmt(Y(y2Mm))).Append(" l S\n");
         }
 
-        private static void DrawFilledRect(StringBuilder sb, double xMm, double yMm, double wMm, double hMm)
-        {
-            double x = Mm(xMm);
-            double y = PageHeightPt - Mm(yMm + hMm);
-            sb.Append("0 g ")
-              .Append(Fmt(x)).Append(' ').Append(Fmt(y)).Append(' ')
-              .Append(Fmt(Mm(wMm))).Append(' ').Append(Fmt(Mm(hMm))).Append(" re f\n");
-        }
-
         private static void DrawStrokeRect(StringBuilder sb, double xMm, double yMm, double wMm, double hMm, double widthPt)
         {
+            DrawStrokeRectColor(sb, xMm, yMm, wMm, hMm, widthPt, "0");
+        }
+
+        private static void DrawStrokeRectColor(StringBuilder sb, double xMm, double yMm, double wMm, double hMm, double widthPt, string strokeCmd)
+        {
             double x = Mm(xMm);
             double y = PageHeightPt - Mm(yMm + hMm);
-            sb.Append("0 G ").Append(Fmt(widthPt)).Append(" w ")
+            string op = strokeCmd.Contains(" ") ? "RG" : "G";
+            sb.Append(strokeCmd).Append(' ').Append(op).Append(' ')
+              .Append(Fmt(widthPt)).Append(" w ")
               .Append(Fmt(x)).Append(' ').Append(Fmt(y)).Append(' ')
               .Append(Fmt(Mm(wMm))).Append(' ').Append(Fmt(Mm(hMm))).Append(" re S\n");
         }
 
-        private static void DrawRoundedRect(StringBuilder sb, double xMm, double yMm, double wMm, double hMm, double rMm, double widthPt)
+        private static void DrawCircle(StringBuilder sb, double cxMm, double cyMm, double rMm, double widthPt)
         {
-            double x = Mm(xMm);
-            double yBottom = PageHeightPt - Mm(yMm + hMm);
-            double w = Mm(wMm);
-            double h = Mm(hMm);
-            double r = Mm(Math.Min(rMm, Math.Min(wMm, hMm) / 2.0));
-            double k = r * 0.55228475; // cubic Bezier quarter-circle constant
+            double cx = Mm(cxMm);
+            double cy = Y(cyMm);
+            double r = Mm(rMm);
+            double k = r * 0.55228475;
 
-            sb.Append("0 G ").Append(Fmt(widthPt)).Append(" w ");
-            sb.Append(Fmt(x + r)).Append(' ').Append(Fmt(yBottom)).Append(" m ");
-            sb.Append(Fmt(x + w - r)).Append(' ').Append(Fmt(yBottom)).Append(" l ");
-            sb.Append(Fmt(x + w - r + k)).Append(' ').Append(Fmt(yBottom)).Append(' ')
-              .Append(Fmt(x + w)).Append(' ').Append(Fmt(yBottom + r - k)).Append(' ')
-              .Append(Fmt(x + w)).Append(' ').Append(Fmt(yBottom + r)).Append(" c ");
-            sb.Append(Fmt(x + w)).Append(' ').Append(Fmt(yBottom + h - r)).Append(" l ");
-            sb.Append(Fmt(x + w)).Append(' ').Append(Fmt(yBottom + h - r + k)).Append(' ')
-              .Append(Fmt(x + w - r + k)).Append(' ').Append(Fmt(yBottom + h)).Append(' ')
-              .Append(Fmt(x + w - r)).Append(' ').Append(Fmt(yBottom + h)).Append(" c ");
-            sb.Append(Fmt(x + r)).Append(' ').Append(Fmt(yBottom + h)).Append(" l ");
-            sb.Append(Fmt(x + r - k)).Append(' ').Append(Fmt(yBottom + h)).Append(' ')
-              .Append(Fmt(x)).Append(' ').Append(Fmt(yBottom + h - r + k)).Append(' ')
-              .Append(Fmt(x)).Append(' ').Append(Fmt(yBottom + h - r)).Append(" c ");
-            sb.Append(Fmt(x)).Append(' ').Append(Fmt(yBottom + r)).Append(" l ");
-            sb.Append(Fmt(x)).Append(' ').Append(Fmt(yBottom + r - k)).Append(' ')
-              .Append(Fmt(x + r - k)).Append(' ').Append(Fmt(yBottom)).Append(' ')
-              .Append(Fmt(x + r)).Append(' ').Append(Fmt(yBottom)).Append(" c S\n");
+            sb.Append("0 G ").Append(Fmt(widthPt)).Append(" w ")
+              .Append(Fmt(cx + r)).Append(' ').Append(Fmt(cy)).Append(" m ")
+              .Append(Fmt(cx + r)).Append(' ').Append(Fmt(cy + k)).Append(' ')
+              .Append(Fmt(cx + k)).Append(' ').Append(Fmt(cy + r)).Append(' ')
+              .Append(Fmt(cx)).Append(' ').Append(Fmt(cy + r)).Append(" c ")
+              .Append(Fmt(cx - k)).Append(' ').Append(Fmt(cy + r)).Append(' ')
+              .Append(Fmt(cx - r)).Append(' ').Append(Fmt(cy + k)).Append(' ')
+              .Append(Fmt(cx - r)).Append(' ').Append(Fmt(cy)).Append(" c ")
+              .Append(Fmt(cx - r)).Append(' ').Append(Fmt(cy - k)).Append(' ')
+              .Append(Fmt(cx - k)).Append(' ').Append(Fmt(cy - r)).Append(' ')
+              .Append(Fmt(cx)).Append(' ').Append(Fmt(cy - r)).Append(" c ")
+              .Append(Fmt(cx + k)).Append(' ').Append(Fmt(cy - r)).Append(' ')
+              .Append(Fmt(cx + r)).Append(' ').Append(Fmt(cy - k)).Append(' ')
+              .Append(Fmt(cx + r)).Append(' ').Append(Fmt(cy)).Append(" c S\n");
+        }
+
+        private static void DrawCrossedCircle(StringBuilder sb, double cxMm, double cyMm, double rMm, double widthPt)
+        {
+            DrawCircle(sb, cxMm, cyMm, rMm, widthPt);
+            double d = rMm * 0.70710678; // cos(45°) -> touches inner circle cleanly
+            DrawLine(sb, cxMm - d, cyMm - d, cxMm + d, cyMm + d, 0.85);
+            DrawLine(sb, cxMm - d, cyMm + d, cxMm + d, cyMm - d, 0.85);
         }
 
         private static bool IsPureAscii(string text)
@@ -493,32 +552,20 @@ namespace YingPiBao
             return totalPt * 25.4 / 72.0;
         }
 
-        private static double MeasureMixedWidthMm(string text, double fontSizePt, bool boldAscii)
+        private static double EstimateTextWidthMm(string text, double fontSizePt, bool bold)
         {
             if (string.IsNullOrEmpty(text)) return 0;
-            double totalMm = 0;
-            var seg = new StringBuilder();
-            bool curAscii = text[0] <= 127;
-            for (int i = 0; i < text.Length; i++)
+            if (IsPureAscii(text)) return MeasureAsciiWidthMm(text, fontSizePt, bold);
+            FontFamily family = GetCjkFontFamily();
+            FontStyle style = bold && family.IsStyleAvailable(FontStyle.Bold) ? FontStyle.Bold : FontStyle.Regular;
+            using (var path = new GraphicsPath(FillMode.Alternate))
+            using (var sf = (StringFormat)StringFormat.GenericTypographic.Clone())
             {
-                bool isAsc = text[i] <= 127;
-                if (isAsc != curAscii)
-                {
-                    totalMm += curAscii
-                        ? MeasureAsciiWidthMm(seg.ToString(), fontSizePt, boldAscii)
-                        : (seg.Length * fontSizePt * 25.4 / 72.0);
-                    seg.Clear();
-                    curAscii = isAsc;
-                }
-                seg.Append(text[i]);
+                sf.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+                path.AddString(text, family, (int)style, (float)fontSizePt, new PointF(0f, 0f), sf);
+                if (path.PointCount == 0) return 0;
+                return path.GetBounds().Width * 25.4 / 72.0;
             }
-            if (seg.Length > 0)
-            {
-                totalMm += curAscii
-                    ? MeasureAsciiWidthMm(seg.ToString(), fontSizePt, boldAscii)
-                    : (seg.Length * fontSizePt * 25.4 / 72.0);
-            }
-            return totalMm;
         }
 
         private static void DrawCenteredAscii(StringBuilder sb, double centerXMm, double baselineYMm, string text, double fontSizePt, bool bold)
@@ -592,19 +639,19 @@ namespace YingPiBao
                     int kind = t & 0x07;
                     bool close = (t & 0x80) != 0;
 
-                    if (kind == 0) // Start
+                    if (kind == 0)
                     {
                         double px = originXPt + pts[i].X;
                         double py = baselineYPt + ascentPt - pts[i].Y;
                         sb.Append(Fmt(px)).Append(' ').Append(Fmt(py)).Append(" m ");
                     }
-                    else if (kind == 1) // Line
+                    else if (kind == 1)
                     {
                         double px = originXPt + pts[i].X;
                         double py = baselineYPt + ascentPt - pts[i].Y;
                         sb.Append(Fmt(px)).Append(' ').Append(Fmt(py)).Append(" l ");
                     }
-                    else if (kind == 3 && i + 2 < pts.Length) // Cubic Bezier
+                    else if (kind == 3 && i + 2 < pts.Length)
                     {
                         double x1 = originXPt + pts[i].X;
                         double y1 = baselineYPt + ascentPt - pts[i].Y;
@@ -619,10 +666,7 @@ namespace YingPiBao
                         close = (types[i] & 0x80) != 0;
                     }
 
-                    if (close)
-                    {
-                        sb.Append("h ");
-                    }
+                    if (close) sb.Append("h ");
                 }
                 sb.Append("f*\n");
             }
@@ -650,11 +694,6 @@ namespace YingPiBao
             var objects = new List<byte[]>();
             var ascii = Encoding.ASCII;
 
-            // Object 1: Catalog
-            // Object 2: Pages
-            // Object 3: Font F1 (Helvetica)
-            // Object 4: Font F2 (Helvetica-Bold)
-            // Then for each page: Page obj + Contents obj
             objects.Add(ascii.GetBytes("<< /Type /Catalog /Pages 2 0 R >>"));
 
             var kidsSb = new StringBuilder();
@@ -665,7 +704,6 @@ namespace YingPiBao
                 kidsSb.Append(firstPageObjId + i * 2).Append(" 0 R");
             }
             objects.Add(ascii.GetBytes("<< /Type /Pages /Kids [ " + kidsSb.ToString() + " ] /Count " + pageStreams.Count + " >>"));
-
             objects.Add(ascii.GetBytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"));
             objects.Add(ascii.GetBytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"));
 

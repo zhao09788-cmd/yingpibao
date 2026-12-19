@@ -1335,6 +1335,16 @@ namespace YingPiBao
                 return;
             }
 
+            string orderErr;
+            if (!ExamStructureValidator.ValidateOrder(cleanSections, out orderErr))
+            {
+                var errResp = new Dictionary<string, object>();
+                errResp["ok"] = false;
+                errResp["error"] = orderErr;
+                SendJson(response, 400, Json.Serialize(errResp));
+                return;
+            }
+
             ExamRecord saved;
             lock (DataLock)
             {
@@ -1466,6 +1476,13 @@ namespace YingPiBao
             if (exam == null)
             {
                 SendText(response, 404, "Exam not found");
+                return;
+            }
+
+            string orderErr;
+            if (!ExamStructureValidator.ValidateOrder(exam.sections, out orderErr))
+            {
+                SendText(response, 400, orderErr);
                 return;
             }
 
@@ -1793,7 +1810,7 @@ namespace YingPiBao
                 "<title>英批宝 - " + HtmlEncode(title) + "</title>" +
                 "<link rel=\"icon\" href=\"/favicon.ico\" />" +
                 "<link rel=\"icon\" type=\"image/png\" href=\"/icon.png\" />" +
-                "<link rel=\"stylesheet\" href=\"/static/style.css?v=5\" />" +
+                "<link rel=\"stylesheet\" href=\"/static/style.css?v=6\" />" +
                 "</head><body>" +
                 "<header class=\"topbar\"><div class=\"topbar-inner\">" +
                 "<a class=\"brand\" href=\"/\"><img src=\"/icon.png\" alt=\"英批宝图标\" /><span class=\"brand-name\">英批宝</span></a>" +
