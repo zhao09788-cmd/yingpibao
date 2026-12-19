@@ -67,6 +67,20 @@ namespace YingPiBao
         public string id { get; set; }
     }
 
+    public class SaveSettingsRequest
+    {
+        public string api_base_url { get; set; }
+        public string api_key { get; set; }
+        public bool clear_api_key { get; set; }
+        public string model { get; set; }
+        public string teacher_name { get; set; }
+    }
+
+    public class DeleteExamRequest
+    {
+        public string id { get; set; }
+    }
+
     internal class MultipartPart
     {
         public string Name;
@@ -94,11 +108,18 @@ namespace YingPiBao
         private static string _sessionsPath;
         private static string _dashboardPath;
         private static string _classesPath;
+        private static string _settingsPath;
+        private static string _examsPath;
         private static AuthConfig _authConfig;
 
         private static void Main(string[] args)
         {
             Console.OutputEncoding = Encoding.UTF8;
+            try
+            {
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)768 | SecurityProtocolType.Tls;
+            }
+            catch { }
 
             _baseDir = AppDomain.CurrentDomain.BaseDirectory;
             _dataDir = Path.Combine(_baseDir, "data");
@@ -109,6 +130,8 @@ namespace YingPiBao
             _sessionsPath = Path.Combine(_dataDir, "sessions.json");
             _dashboardPath = Path.Combine(_dataDir, "dashboard.json");
             _classesPath = Path.Combine(_dataDir, "classes.json");
+            _settingsPath = Path.Combine(_dataDir, "settings.json");
+            _examsPath = Path.Combine(_dataDir, "exams.json");
 
             Directory.CreateDirectory(_dataDir);
             Directory.CreateDirectory(_secretsDir);
@@ -117,6 +140,8 @@ namespace YingPiBao
             EnsureJsonArrayFile(_usersPath);
             EnsureJsonArrayFile(_sessionsPath);
             EnsureJsonArrayFile(_classesPath);
+            EnsureJsonArrayFile(_examsPath);
+            EnsureSettingsFile();
             EnsureDashboardData();
 
             var listener = new HttpListener();
@@ -197,6 +222,79 @@ namespace YingPiBao
                     WriteAllTextAtomic(path, "[]");
                 }
             }
+        }
+
+        private static void EnsureSettingsFile()
+        {
+            lock (DataLock)
+            {
+                if (!File.Exists(_settingsPath))
+                {
+                    WriteAllTextAtomic(_settingsPath, Json.Serialize(new AppSettings()));
+                }
+            }
+        }
+
+        private static AppSettings LoadSettingsUnlocked()
+        {
+            if (!File.Exists(_settingsPath)) return new AppSettings();
+            string raw = File.ReadAllText(_settingsPath, Utf8NoBom);
+            var s = Json.Deserialize<AppSettings>(raw) ?? new AppSettings();
+            if (string.IsNullOrWhiteSpace(s.api_base_url)) s.api_base_url = "https://api.deepseek.com";
+            if (string.IsNullOrWhiteSpace(s.model)) s.model = "deepseek-flash";
+            if (s.api_key == null) s.api_key = "";
+            return s;
+        }
+
+        private static void SaveSettingsUnlocked(AppSettings s)
+        {
+            WriteAllTextAtomic(_settingsPath, Json.Serialize(s));
+        }
+
+        private static List<ExamRecord> LoadExamsUnlocked()
+        {
+            if (!File.Exists(_examsPath)) return new List<ExamRecord>();
+            string raw = File.ReadAllText(_examsPath, Utf8NoBom);
+            var list = Json.Deserialize<List<ExamRecord>>(raw) ?? new List<ExamRecord>();
+            list.Sort(delegate(ExamRecord a, ExamRecord b)
+            {
+                return string.Compare(b.created_at ?? "", a.created_at ?? "", StringComparison.Ordinal);
+            });
+            return list;
+        }
+
+        private static void SaveExamsUnlocked(List<ExamRecord> exams)
+        {
+            exams.Sort(delegate(ExamRecord a, ExamRecord b)
+            {
+                return string.Compare(b.created_at ?? "", a.created_at ?? "", StringComparison.Ordinal);
+            });
+            WriteAllTextAtomic(_examsPath, Json.Serialize(exams));
+        }
+
+        private static string GetTeacherNameFromDashboardUnlocked()
+        {
+            try
+            {
+                if (!File.Exists(_dashboardPath)) return "老师";
+                var dict = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(_dashboardPath, Utf8NoBom));
+                if (dict != null && dict.ContainsKey("teacher_name") && dict["teacher_name"] != null)
+                {
+                    string n = Convert.ToString(dict["teacher_name"]).Trim();
+                    if (n.Length > 0) return n;
+                }
+            }
+            catch { }
+            return "老师";
+        }
+
+        private static void SetTeacherNameInDashboardUnlocked(string teacherName)
+        {
+            if (!File.Exists(_dashboardPath)) EnsureDashboardData();
+            var dict = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(_dashboardPath, Utf8NoBom))
+                       ?? new Dictionary<string, object>();
+            dict["teacher_name"] = teacherName;
+            WriteAllTextAtomic(_dashboardPath, Json.Serialize(dict));
         }
 
         private static void EnsureDashboardData()
@@ -709,7 +807,47 @@ namespace YingPiBao
                 {
                     HandleDeleteClassPost(request, response);
                 }
-                else if (method == "GET" && (path == "/exams" || path == "/paper" || path == "/analytics" || path == "/settings"))
+                else if (method == "GET" && path == "/settings")
+                {
+                    HandleWebPageGet(request, response, "settings.html");
+                }
+                else if (method == "GET" && path == "/api/settings")
+                {
+                    HandleSettingsApiGet(request, response);
+                }
+                else if (method == "POST" && path == "/api/settings")
+                {
+                    HandleSettingsApiPost(request, response);
+                }
+                else if (method == "POST" && path == "/api/settings/test")
+                {
+                    HandleSettingsTestPost(request, response);
+                }
+                else if (method == "GET" && path == "/exams")
+                {
+                    HandleWebPageGet(request, response, "exams.html");
+                }
+                else if (method == "GET" && path == "/api/exams")
+                {
+                    HandleExamsApiGet(request, response);
+                }
+                else if (method == "POST" && path == "/api/exams/parse-paper")
+                {
+                    HandleParsePaperPost(request, response);
+                }
+                else if (method == "POST" && path == "/api/exams")
+                {
+                    HandleSaveExamPost(request, response);
+                }
+                else if (method == "POST" && path == "/api/exams/delete")
+                {
+                    HandleDeleteExamPost(request, response);
+                }
+                else if (method == "GET" && path == "/api/exams/pdf")
+                {
+                    HandleExamPdfGet(request, response);
+                }
+                else if (method == "GET" && (path == "/paper" || path == "/analytics"))
                 {
                     HandleSubpageGet(request, response, path);
                 }
@@ -800,11 +938,13 @@ namespace YingPiBao
 
             string rawJson;
             List<ClassRecord> realClasses;
+            List<ExamRecord> realExams;
             lock (DataLock)
             {
                 EnsureDashboardData();
                 rawJson = File.ReadAllText(_dashboardPath, Utf8NoBom);
                 realClasses = LoadClassesUnlocked();
+                realExams = LoadExamsUnlocked();
             }
 
             var payload = Json.Deserialize<Dictionary<string, object>>(rawJson) ?? new Dictionary<string, object>();
@@ -824,7 +964,509 @@ namespace YingPiBao
                 }
                 payload["classes"] = summaryList;
             }
+            if (realExams.Count > 0)
+            {
+                var examList = new List<Dictionary<string, object>>();
+                int take = Math.Min(4, realExams.Count);
+                for (int i = 0; i < take; i++)
+                {
+                    var ex = realExams[i];
+                    var item = new Dictionary<string, object>();
+                    item["id"] = ex.id;
+                    item["title"] = ex.title;
+                    item["type"] = ex.exam_type;
+                    item["date"] = ex.date;
+                    item["status"] = "已制卡";
+                    item["avg"] = ex.total_score;
+                    item["pass_rate"] = 0;
+                    item["excellent_rate"] = 0;
+                    item["classes"] = new List<object>();
+                    examList.Add(item);
+                }
+                payload["recent_exams"] = examList;
+            }
             SendJson(response, 200, Json.Serialize(payload));
+        }
+
+        private static void HandleWebPageGet(HttpListenerRequest request, HttpListenerResponse response, string fileName)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                Redirect(response, 302, "/login");
+                return;
+            }
+
+            string pagePath = Path.Combine(_webDir, fileName);
+            if (!File.Exists(pagePath))
+            {
+                SendText(response, 404, "Page missing");
+                return;
+            }
+
+            string html = File.ReadAllText(pagePath, Utf8NoBom);
+            response.Headers.Add("Cache-Control", "no-store");
+            SendHtml(response, 200, html);
+        }
+
+        private static void HandleSettingsApiGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"unauthorized\"}");
+                return;
+            }
+
+            AppSettings s;
+            string teacherName;
+            lock (DataLock)
+            {
+                s = LoadSettingsUnlocked();
+                teacherName = GetTeacherNameFromDashboardUnlocked();
+            }
+
+            var resp = new Dictionary<string, object>();
+            resp["ok"] = true;
+            resp["username"] = username;
+            resp["api_base_url"] = s.api_base_url;
+            resp["has_api_key"] = !string.IsNullOrWhiteSpace(s.api_key);
+            resp["masked_api_key"] = DeepSeekClient.MaskApiKey(s.api_key);
+            resp["model"] = s.model;
+            resp["teacher_name"] = teacherName;
+            SendJson(response, 200, Json.Serialize(resp));
+        }
+
+        private static void HandleSettingsApiPost(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+
+            byte[] bodyBytes;
+            bool tooLarge;
+            if (!TryReadBody(request, out bodyBytes, out tooLarge))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"请求无效\"}");
+                return;
+            }
+
+            SaveSettingsRequest req;
+            try
+            {
+                req = Json.Deserialize<SaveSettingsRequest>(Utf8NoBom.GetString(bodyBytes));
+            }
+            catch
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"JSON 格式错误\"}");
+                return;
+            }
+            if (req == null) req = new SaveSettingsRequest();
+
+            AppSettings saved;
+            string savedTeacher;
+            lock (DataLock)
+            {
+                saved = LoadSettingsUnlocked();
+                if (!string.IsNullOrWhiteSpace(req.api_base_url))
+                    saved.api_base_url = req.api_base_url.Trim();
+                else
+                    saved.api_base_url = "https://api.deepseek.com";
+
+                if (!string.IsNullOrWhiteSpace(req.model))
+                    saved.model = req.model.Trim();
+                else
+                    saved.model = "deepseek-flash";
+
+                if (req.clear_api_key)
+                {
+                    saved.api_key = "";
+                }
+                else if (!string.IsNullOrWhiteSpace(req.api_key))
+                {
+                    saved.api_key = req.api_key.Trim();
+                }
+
+                SaveSettingsUnlocked(saved);
+
+                if (req.teacher_name != null)
+                {
+                    string tn = req.teacher_name.Trim();
+                    if (tn.Length > 0 && tn.Length <= 20)
+                    {
+                        SetTeacherNameInDashboardUnlocked(tn);
+                    }
+                }
+                savedTeacher = GetTeacherNameFromDashboardUnlocked();
+            }
+
+            var resp = new Dictionary<string, object>();
+            resp["ok"] = true;
+            resp["api_base_url"] = saved.api_base_url;
+            resp["has_api_key"] = !string.IsNullOrWhiteSpace(saved.api_key);
+            resp["masked_api_key"] = DeepSeekClient.MaskApiKey(saved.api_key);
+            resp["model"] = saved.model;
+            resp["teacher_name"] = savedTeacher;
+            SendJson(response, 200, Json.Serialize(resp));
+        }
+
+        private static void HandleSettingsTestPost(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+
+            byte[] bodyBytes;
+            bool tooLarge;
+            SaveSettingsRequest req = null;
+            if (TryReadBody(request, out bodyBytes, out tooLarge) && bodyBytes.Length > 0)
+            {
+                try { req = Json.Deserialize<SaveSettingsRequest>(Utf8NoBom.GetString(bodyBytes)); } catch { }
+            }
+
+            AppSettings effective;
+            lock (DataLock)
+            {
+                var stored = LoadSettingsUnlocked();
+                effective = new AppSettings
+                {
+                    api_base_url = (req != null && !string.IsNullOrWhiteSpace(req.api_base_url)) ? req.api_base_url.Trim() : stored.api_base_url,
+                    api_key = (req != null && !string.IsNullOrWhiteSpace(req.api_key)) ? req.api_key.Trim() : stored.api_key,
+                    model = (req != null && !string.IsNullOrWhiteSpace(req.model)) ? req.model.Trim() : stored.model
+                };
+            }
+
+            var testRes = DeepSeekClient.TestConnection(effective);
+            SendJson(response, 200, Json.Serialize(testRes));
+        }
+
+        private static void HandleExamsApiGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"unauthorized\"}");
+                return;
+            }
+
+            List<ExamRecord> exams;
+            AppSettings s;
+            lock (DataLock)
+            {
+                exams = LoadExamsUnlocked();
+                s = LoadSettingsUnlocked();
+            }
+
+            var resp = new Dictionary<string, object>();
+            resp["ok"] = true;
+            resp["username"] = username;
+            resp["exams"] = exams;
+            resp["has_api_key"] = !string.IsNullOrWhiteSpace(s.api_key);
+            resp["model"] = s.model;
+            SendJson(response, 200, Json.Serialize(resp));
+        }
+
+        private static void HandleParsePaperPost(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+
+            byte[] bodyBytes;
+            bool tooLarge;
+            if (!TryReadBody(request, out bodyBytes, out tooLarge))
+            {
+                SendJson(response, tooLarge ? 413 : 400, "{\"ok\":false,\"error\":\"文件过大或请求无效\"}");
+                return;
+            }
+
+            string boundary = ExtractBoundary(request.ContentType);
+            if (string.IsNullOrEmpty(boundary))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"请使用 multipart/form-data 上传试卷\"}");
+                return;
+            }
+
+            var parts = ParseMultipart(bodyBytes, boundary);
+            string title = "";
+            string paperText = "";
+            MultipartPart filePart = null;
+
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var p = parts[i];
+                if (p.Name == "title") title = Utf8NoBom.GetString(p.Data).Trim();
+                else if (p.Name == "paper_text") paperText = Utf8NoBom.GetString(p.Data).Trim();
+                else if (p.Name == "file" && p.Data != null && p.Data.Length > 0) filePart = p;
+            }
+
+            if (filePart != null)
+            {
+                string extractErr;
+                string extracted = ExamFileExtractor.ExtractText(filePart.FileName, filePart.Data, out extractErr);
+                if (!string.IsNullOrEmpty(extractErr))
+                {
+                    SendJson(response, 200, Json.Serialize(new ParsePaperResult { ok = false, error = extractErr }));
+                    return;
+                }
+                paperText = string.IsNullOrEmpty(paperText) ? extracted : (extracted + "\n\n" + paperText);
+            }
+
+            if (string.IsNullOrWhiteSpace(paperText))
+            {
+                SendJson(response, 200, Json.Serialize(new ParsePaperResult { ok = false, error = "请上传试卷文件（.docx/.txt/.md/.pdf）或粘贴试卷内容。" }));
+                return;
+            }
+
+            AppSettings settings;
+            lock (DataLock)
+            {
+                settings = LoadSettingsUnlocked();
+            }
+
+            var parsed = DeepSeekClient.ParseExamPaper(settings, title, paperText);
+            SendJson(response, 200, Json.Serialize(parsed));
+        }
+
+        private static void HandleSaveExamPost(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+
+            byte[] bodyBytes;
+            bool tooLarge;
+            if (!TryReadBody(request, out bodyBytes, out tooLarge))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"请求无效\"}");
+                return;
+            }
+
+            ExamRecord req;
+            try
+            {
+                req = Json.Deserialize<ExamRecord>(Utf8NoBom.GetString(bodyBytes));
+            }
+            catch
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"JSON 格式错误\"}");
+                return;
+            }
+
+            if (req == null || string.IsNullOrWhiteSpace(req.title))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"请输入考试名称\"}");
+                return;
+            }
+
+            // Normalize sections & compute totals
+            var cleanSections = new List<ExamSection>();
+            double totalScore = 0;
+            int qCount = 0;
+            if (req.sections != null)
+            {
+                for (int i = 0; i < req.sections.Count; i++)
+                {
+                    var s = req.sections[i];
+                    if (s == null || s.questions == null || s.questions.Count == 0) continue;
+                    var cleanSec = new ExamSection();
+                    cleanSec.title = string.IsNullOrWhiteSpace(s.title) ? ("第 " + (i + 1) + " 大题") : s.title.Trim();
+
+                    for (int j = 0; j < s.questions.Count; j++)
+                    {
+                        var q = s.questions[j];
+                        if (q == null) continue;
+                        var cq = new ExamQuestion();
+                        cq.no = string.IsNullOrWhiteSpace(q.no) ? (qCount + 1).ToString() : q.no.Trim();
+                        string t = (q.type ?? "choice").Trim().ToLowerInvariant();
+                        if (t != "choice" && t != "judge" && t != "fill" && t != "short_answer" && t != "essay") t = "choice";
+                        cq.type = t;
+                        cq.score = q.score >= 0 ? Math.Round(q.score, 2) : 0;
+                        cq.prompt_hint = q.prompt_hint == null ? "" : q.prompt_hint.Trim();
+                        cq.answer = t == "essay" ? "" : (q.answer == null ? "" : q.answer.Trim());
+                        cq.lines = t == "essay" ? (q.lines >= 4 && q.lines <= 24 ? q.lines : 10) : 0;
+
+                        if (t == "choice")
+                        {
+                            cq.options = (q.options != null && q.options.Count >= 2) ? q.options : new List<string> { "A", "B", "C", "D" };
+                        }
+                        else if (t == "judge")
+                        {
+                            cq.options = new List<string> { "T", "F" };
+                        }
+                        else
+                        {
+                            cq.options = new List<string>();
+                        }
+
+                        totalScore += cq.score;
+                        qCount++;
+                        cleanSec.questions.Add(cq);
+                    }
+                    if (cleanSec.questions.Count > 0) cleanSections.Add(cleanSec);
+                }
+            }
+
+            if (qCount == 0)
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"请至少包含一道题目\"}");
+                return;
+            }
+
+            ExamRecord saved;
+            lock (DataLock)
+            {
+                var exams = LoadExamsUnlocked();
+                ExamRecord existing = null;
+                if (!string.IsNullOrWhiteSpace(req.id))
+                {
+                    for (int i = 0; i < exams.Count; i++)
+                    {
+                        if (exams[i].id == req.id) { existing = exams[i]; break; }
+                    }
+                }
+
+                if (existing != null)
+                {
+                    existing.title = req.title.Trim();
+                    existing.exam_type = string.IsNullOrWhiteSpace(req.exam_type) ? existing.exam_type : req.exam_type.Trim();
+                    existing.date = string.IsNullOrWhiteSpace(req.date) ? existing.date : req.date.Trim();
+                    existing.sections = cleanSections;
+                    existing.total_score = Math.Round(totalScore, 2);
+                    existing.question_count = qCount;
+                    saved = existing;
+                }
+                else
+                {
+                    saved = new ExamRecord
+                    {
+                        id = "ex_" + Guid.NewGuid().ToString("N").Substring(0, 12),
+                        title = req.title.Trim(),
+                        exam_type = string.IsNullOrWhiteSpace(req.exam_type) ? "小测" : req.exam_type.Trim(),
+                        date = string.IsNullOrWhiteSpace(req.date) ? DateTime.Now.ToString("yyyy-MM-dd") : req.date.Trim(),
+                        created_at = DateTime.UtcNow.ToString("o"),
+                        total_score = Math.Round(totalScore, 2),
+                        question_count = qCount,
+                        sections = cleanSections
+                    };
+                    exams.Add(saved);
+                }
+                SaveExamsUnlocked(exams);
+            }
+
+            var resp = new Dictionary<string, object>();
+            resp["ok"] = true;
+            resp["exam"] = saved;
+            SendJson(response, 200, Json.Serialize(resp));
+        }
+
+        private static void HandleDeleteExamPost(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+
+            byte[] bodyBytes;
+            bool tooLarge;
+            if (!TryReadBody(request, out bodyBytes, out tooLarge))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"请求无效\"}");
+                return;
+            }
+
+            DeleteExamRequest req;
+            try { req = Json.Deserialize<DeleteExamRequest>(Utf8NoBom.GetString(bodyBytes)); }
+            catch
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"JSON 格式错误\"}");
+                return;
+            }
+
+            if (req == null || string.IsNullOrWhiteSpace(req.id))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"缺少测验 ID\"}");
+                return;
+            }
+
+            bool removed = false;
+            lock (DataLock)
+            {
+                var exams = LoadExamsUnlocked();
+                var keep = new List<ExamRecord>();
+                for (int i = 0; i < exams.Count; i++)
+                {
+                    if (exams[i].id == req.id) removed = true;
+                    else keep.Add(exams[i]);
+                }
+                if (removed) SaveExamsUnlocked(keep);
+            }
+
+            if (!removed)
+            {
+                SendJson(response, 404, "{\"ok\":false,\"error\":\"未找到指定测验\"}");
+                return;
+            }
+
+            SendJson(response, 200, "{\"ok\":true}");
+        }
+
+        private static void HandleExamPdfGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                Redirect(response, 302, "/login");
+                return;
+            }
+
+            string examId = request.QueryString["id"];
+            if (string.IsNullOrWhiteSpace(examId))
+            {
+                SendText(response, 400, "Missing exam id");
+                return;
+            }
+
+            ExamRecord exam = null;
+            lock (DataLock)
+            {
+                var exams = LoadExamsUnlocked();
+                for (int i = 0; i < exams.Count; i++)
+                {
+                    if (exams[i].id == examId) { exam = exams[i]; break; }
+                }
+            }
+
+            if (exam == null)
+            {
+                SendText(response, 404, "Exam not found");
+                return;
+            }
+
+            byte[] pdfBytes = AnswerSheetPdf.Generate(exam);
+            bool isDownload = string.Equals(request.QueryString["download"], "1", StringComparison.Ordinal);
+            string encodedName = Uri.EscapeDataString(exam.title + "-答题卡.pdf");
+
+            response.StatusCode = 200;
+            response.ContentType = "application/pdf";
+            response.Headers.Add("Cache-Control", "no-store");
+            response.Headers.Add("Content-Disposition", (isDownload ? "attachment" : "inline") + "; filename=\"answer_sheet.pdf\"; filename*=UTF-8''" + encodedName);
+            response.ContentLength64 = pdfBytes.Length;
+            response.OutputStream.Write(pdfBytes, 0, pdfBytes.Length);
         }
 
         private static void HandleClassesPageGet(HttpListenerRequest request, HttpListenerResponse response)
@@ -1139,7 +1781,7 @@ namespace YingPiBao
                 "<title>英批宝 - " + HtmlEncode(title) + "</title>" +
                 "<link rel=\"icon\" href=\"/favicon.ico\" />" +
                 "<link rel=\"icon\" type=\"image/png\" href=\"/icon.png\" />" +
-                "<link rel=\"stylesheet\" href=\"/static/style.css?v=3.1\" />" +
+                "<link rel=\"stylesheet\" href=\"/static/style.css?v=4\" />" +
                 "</head><body>" +
                 "<header class=\"topbar\"><div class=\"topbar-inner\">" +
                 "<a class=\"brand\" href=\"/\"><img src=\"/icon.png\" alt=\"英批宝图标\" /><span class=\"brand-name\">英批宝</span></a>" +

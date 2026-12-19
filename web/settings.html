@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>英批宝 - 设置</title>
+  <link rel="icon" href="/favicon.ico" />
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <link rel="stylesheet" href="/static/style.css?v=4" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">
+        <img src="/icon.png" alt="英批宝图标" />
+        <span class="brand-name">英批宝</span>
+      </a>
+
+      <nav class="nav-pills" aria-label="主导航">
+        <a class="nav-pill" href="/">首页</a>
+        <a class="nav-pill" href="/classes">班级</a>
+        <a class="nav-pill" href="/exams">测验</a>
+        <a class="nav-pill" href="/paper">组卷</a>
+        <a class="nav-pill" href="/analytics">学情</a>
+        <a class="nav-pill active" href="/settings">设置</a>
+      </nav>
+
+      <div class="user-bar">
+        <div class="user-chip">
+          <span class="user-avatar" id="user-avatar">师</span>
+          <span id="user-name">老师</span>
+        </div>
+        <form method="post" action="/logout" style="margin:0;">
+          <button type="submit" class="logout-btn">退出登录</button>
+        </form>
+      </div>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="settings-wrap">
+      <div>
+        <h1 class="hero-title" style="margin-bottom:6px;">系统设置</h1>
+        <div class="hero-meta">配置仅保存在本机 data/ 目录，不会上传到任何第三方或代码仓库。</div>
+      </div>
+
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title-group">
+            <h2 class="card-title">DeepSeek API 配置</h2>
+            <span class="card-subtitle">用于上传试卷后 AI 自动拆题与识别题型分数</span>
+          </div>
+          <span class="badge badge-neutral" id="key-status-badge">加载中...</span>
+        </div>
+
+        <div class="form-stack">
+          <div class="form-field">
+            <label for="api-key">API Key</label>
+            <input type="password" class="form-input" id="api-key" placeholder="输入 DeepSeek API Key（如 sk-...）" autocomplete="off" />
+            <div class="form-hint" id="key-hint">保存后仅以掩码形式展示，留空保存会保留原有 API Key。</div>
+          </div>
+
+          <div class="form-grid-2" style="margin-bottom:0;">
+            <div class="form-field">
+              <label for="api-model">模型名称</label>
+              <input type="text" class="form-input" id="api-model" value="deepseek-flash" placeholder="deepseek-flash" />
+              <div class="form-hint">默认：deepseek-flash</div>
+            </div>
+            <div class="form-field">
+              <label for="api-base-url">API 地址</label>
+              <input type="text" class="form-input" id="api-base-url" value="https://api.deepseek.com" placeholder="https://api.deepseek.com" />
+              <div class="form-hint">兼容 OpenAI 格式接口，默认 https://api.deepseek.com</div>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button type="button" class="btn-primary" id="btn-save-settings">保存设置</button>
+            <button type="button" class="btn-outline" id="btn-test-conn">测试连接</button>
+            <button type="button" class="btn-danger-ghost" id="btn-clear-key" style="display:none;">清除已存 Key</button>
+          </div>
+          <div id="settings-status"></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title-group">
+            <h2 class="card-title">首页显示</h2>
+            <span class="card-subtitle">自定义本地问候称呼</span>
+          </div>
+        </div>
+        <div class="form-stack">
+          <div class="form-field">
+            <label for="teacher-name">教师称呼</label>
+            <input type="text" class="form-input" id="teacher-name" placeholder="例如：张老师" maxlength="20" style="max-width:260px;" />
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn-outline" id="btn-save-profile">保存称呼</button>
+          </div>
+          <div id="profile-status"></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      function escapeHtml(str) {
+        return String(str == null ? "" : str)
+          .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+      }
+
+      function setAlert(elId, type, text) {
+        var el = document.getElementById(elId);
+        if (!text) { el.innerHTML = ""; return; }
+        el.innerHTML = '<div class="alert-inline alert-' + type + '">' + escapeHtml(text) + '</div>';
+      }
+
+      function applySettingsView(data) {
+        if (data.username) {
+          document.getElementById("user-name").textContent = data.username;
+          document.getElementById("user-avatar").textContent = data.username.slice(0, 1).toUpperCase();
+        }
+        document.getElementById("api-base-url").value = data.api_base_url || "https://api.deepseek.com";
+        document.getElementById("api-model").value = data.model || "deepseek-flash";
+        document.getElementById("teacher-name").value = data.teacher_name || "";
+
+        var badge = document.getElementById("key-status-badge");
+        var clearBtn = document.getElementById("btn-clear-key");
+        var hint = document.getElementById("key-hint");
+        if (data.has_api_key) {
+          badge.className = "badge badge-teal";
+          badge.textContent = "已配置 " + (data.masked_api_key || "");
+          hint.textContent = "已保存 API Key（" + (data.masked_api_key || "****") + "）。若不更换请留空。";
+          clearBtn.style.display = "inline-flex";
+        } else {
+          badge.className = "badge badge-coral";
+          badge.textContent = "未配置";
+          hint.textContent = "请填写你的 DeepSeek API Key，保存后即可在「测验」页面使用 AI 自动拆题。";
+          clearBtn.style.display = "none";
+        }
+      }
+
+      function loadSettings() {
+        fetch("/api/settings", { credentials: "same-origin" })
+          .then(function (r) {
+            if (r.status === 401) { window.location.href = "/login"; return null; }
+            return r.json();
+          })
+          .then(function (d) {
+            if (d && d.ok) applySettingsView(d);
+          });
+      }
+
+      document.getElementById("btn-save-settings").addEventListener("click", function () {
+        var btn = this;
+        btn.disabled = true;
+        setAlert("settings-status", "", "");
+        fetch("/api/settings", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            api_base_url: document.getElementById("api-base-url").value.trim(),
+            api_key: document.getElementById("api-key").value.trim(),
+            model: document.getElementById("api-model").value.trim() || "deepseek-flash"
+          })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            btn.disabled = false;
+            if (d && d.ok) {
+              document.getElementById("api-key").value = "";
+              applySettingsView(d);
+              setAlert("settings-status", "ok", "设置已保存到本机。");
+            } else {
+              setAlert("settings-status", "error", (d && d.error) || "保存失败");
+            }
+          })
+          .catch(function () {
+            btn.disabled = false;
+            setAlert("settings-status", "error", "网络错误，请重试。");
+          });
+      });
+
+      document.getElementById("btn-test-conn").addEventListener("click", function () {
+        var btn = this;
+        btn.disabled = true;
+        setAlert("settings-status", "warn", "正在测试连接 DeepSeek API...");
+        fetch("/api/settings/test", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            api_base_url: document.getElementById("api-base-url").value.trim(),
+            api_key: document.getElementById("api-key").value.trim(),
+            model: document.getElementById("api-model").value.trim() || "deepseek-flash"
+          })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            btn.disabled = false;
+            setAlert("settings-status", d && d.ok ? "ok" : "error", (d && d.message) || "测试失败");
+          })
+          .catch(function () {
+            btn.disabled = false;
+            setAlert("settings-status", "error", "请求失败，请检查网络连接。");
+          });
+      });
+
+      document.getElementById("btn-clear-key").addEventListener("click", function () {
+        if (!window.confirm("确定清除已保存的 DeepSeek API Key 吗？")) return;
+        fetch("/api/settings", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            api_base_url: document.getElementById("api-base-url").value.trim(),
+            model: document.getElementById("api-model").value.trim() || "deepseek-flash",
+            clear_api_key: true
+          })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (d && d.ok) {
+              applySettingsView(d);
+              setAlert("settings-status", "ok", "已清除保存的 API Key。");
+            }
+          });
+      });
+
+      document.getElementById("btn-save-profile").addEventListener("click", function () {
+        var name = document.getElementById("teacher-name").value.trim();
+        if (!name) { setAlert("profile-status", "error", "请输入教师称呼。"); return; }
+        fetch("/api/settings", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ teacher_name: name })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (d && d.ok) setAlert("profile-status", "ok", "称呼已更新。");
+            else setAlert("profile-status", "error", "保存失败。");
+          });
+      });
+
+      loadSettings();
+    })();
+  </script>
+</body>
+</html>

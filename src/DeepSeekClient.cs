@@ -1,0 +1,755 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+using System.Xml.Linq;
+
+namespace YingPiBao
+{
+    public class AppSettings
+    {
+        public string api_base_url { get; set; }
+        public string api_key { get; set; }
+        public string model { get; set; }
+
+        public AppSettings()
+        {
+            api_base_url = "https://api.deepseek.com";
+            api_key = "";
+            model = "deepseek-flash";
+        }
+    }
+
+    public class ExamQuestion
+    {
+        public string no { get; set; }
+        public string type { get; set; } // choice | judge | fill | short_answer | essay
+        public List<string> options { get; set; }
+        public double score { get; set; }
+        public string prompt_hint { get; set; }
+        public string answer { get; set; }
+        public int lines { get; set; }
+
+        public ExamQuestion()
+        {
+            no = "";
+            type = "choice";
+            options = new List<string>();
+            score = 0;
+            prompt_hint = "";
+            answer = "";
+            lines = 0;
+        }
+    }
+
+    public class ExamSection
+    {
+        public string title { get; set; }
+        public List<ExamQuestion> questions { get; set; }
+
+        public ExamSection()
+        {
+            title = "";
+            questions = new List<ExamQuestion>();
+        }
+    }
+
+    public class ExamRecord
+    {
+        public string id { get; set; }
+        public string title { get; set; }
+        public string exam_type { get; set; }
+        public string date { get; set; }
+        public string created_at { get; set; }
+        public double total_score { get; set; }
+        public int question_count { get; set; }
+        public List<ExamSection> sections { get; set; }
+
+        public ExamRecord()
+        {
+            id = "";
+            title = "";
+            exam_type = "小测";
+            date = "";
+            created_at = "";
+            sections = new List<ExamSection>();
+        }
+    }
+
+    public class ConnectionTestResult
+    {
+        public bool ok { get; set; }
+        public string message { get; set; }
+        public long latency_ms { get; set; }
+    }
+
+    public class ParsePaperResult
+    {
+        public bool ok { get; set; }
+        public List<ExamSection> sections { get; set; }
+        public int extracted_chars { get; set; }
+        public string error { get; set; }
+
+        public ParsePaperResult()
+        {
+            sections = new List<ExamSection>();
+        }
+    }
+
+    public static class ExamFileExtractor
+    {
+        public static string ExtractText(string fileName, byte[] data, out string error)
+        {
+            error = null;
+            if (data == null || data.Length == 0)
+            {
+                error = "上传的试卷文件为空。";
+                return "";
+            }
+
+            string ext = "";
+            if (!string.IsNullOrEmpty(fileName))
+            {
+                int dot = fileName.LastIndexOf('.');
+                if (dot >= 0) ext = fileName.Substring(dot).ToLowerInvariant();
+            }
+
+            try
+            {
+                if (ext == ".docx")
+                {
+                    return ExtractDocxText(data);
+                }
+                if (ext == ".txt" || ext == ".md")
+                {
+                    return DecodeSmartText(data);
+                }
+                if (ext == ".pdf")
+                {
+                    string pdfText = ExtractPdfText(data);
+                    int printable = CountUsefulChars(pdfText);
+                    if (printable < 20)
+                    {
+                        error = "该 PDF 可能是扫描图片或加密格式，未能提取足够文本；请上传 .docx / .txt 或直接粘贴试卷内容。";
+                        return "";
+                    }
+                    return pdfText;
+                }
+
+                // Fallback: if zip, try docx; else try plain text
+                if (data.Length >= 4 && data[0] == 0x50 && data[1] == 0x4B && data[2] == 0x03 && data[3] == 0x04)
+                {
+                    return ExtractDocxText(data);
+                }
+                error = "暂支持 .docx、.txt、.md、.pdf 格式试卷，也可直接粘贴试卷文字。";
+                return "";
+            }
+            catch (Exception ex)
+            {
+                error = "提取试卷内容失败：" + ex.Message;
+                return "";
+            }
+        }
+
+        private static string DecodeSmartText(byte[] data)
+        {
+            if (data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF)
+                return Encoding.UTF8.GetString(data, 3, data.Length - 3);
+            if (data.Length >= 2 && data[0] == 0xFF && data[1] == 0xFE)
+                return Encoding.Unicode.GetString(data, 2, data.Length - 2);
+            try
+            {
+                return new UTF8Encoding(false, true).GetString(data);
+            }
+            catch (DecoderFallbackException)
+            {
+                return Encoding.GetEncoding(936).GetString(data);
+            }
+        }
+
+        private static string ExtractDocxText(byte[] data)
+        {
+            using (var ms = new MemoryStream(data))
+            using (var zip = new ZipArchive(ms, ZipArchiveMode.Read))
+            {
+                ZipArchiveEntry docEntry = null;
+                foreach (var e in zip.Entries)
+                {
+                    string norm = e.FullName.Replace('\\', '/').TrimStart('/');
+                    if (string.Equals(norm, "word/document.xml", StringComparison.OrdinalIgnoreCase))
+                    {
+                        docEntry = e;
+                        break;
+                    }
+                }
+                if (docEntry == null)
+                {
+                    throw new InvalidDataException("未在 .docx 文件中找到 word/document.xml。");
+                }
+
+                using (var s = docEntry.Open())
+                {
+                    var doc = XDocument.Load(s);
+                    var sb = new StringBuilder();
+                    foreach (var p in doc.Descendants())
+                    {
+                        if (p.Name.LocalName != "p") continue;
+                        var lineSb = new StringBuilder();
+                        foreach (var el in p.Descendants())
+                        {
+                            string ln = el.Name.LocalName;
+                            if (ln == "t") lineSb.Append(el.Value);
+                            else if (ln == "tab") lineSb.Append('\t');
+                            else if (ln == "br" || ln == "cr") lineSb.Append('\n');
+                        }
+                        string line = lineSb.ToString().TrimEnd();
+                        if (line.Trim().Length > 0)
+                        {
+                            sb.AppendLine(line);
+                        }
+                    }
+                    return sb.ToString();
+                }
+            }
+        }
+
+        private static string ExtractPdfText(byte[] data)
+        {
+            var sb = new StringBuilder();
+            byte[] startMarker = Encoding.ASCII.GetBytes("stream");
+            byte[] endMarker = Encoding.ASCII.GetBytes("endstream");
+
+            int pos = 0;
+            while (pos < data.Length)
+            {
+                int sIdx = IndexOfBytes(data, startMarker, pos);
+                if (sIdx < 0) break;
+
+                int dataStart = sIdx + startMarker.Length;
+                if (dataStart < data.Length && data[dataStart] == '\r') dataStart++;
+                if (dataStart < data.Length && data[dataStart] == '\n') dataStart++;
+
+                int eIdx = IndexOfBytes(data, endMarker, dataStart);
+                if (eIdx < 0) break;
+
+                int dataEnd = eIdx;
+                while (dataEnd > dataStart && (data[dataEnd - 1] == '\r' || data[dataEnd - 1] == '\n'))
+                    dataEnd--;
+
+                int hdrStart = Math.Max(0, sIdx - 320);
+                string hdr = Encoding.ASCII.GetString(data, hdrStart, sIdx - hdrStart);
+                bool isFlate = hdr.IndexOf("/FlateDecode", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                int streamLen = dataEnd - dataStart;
+                if (streamLen > 0 && streamLen < 5 * 1024 * 1024)
+                {
+                    byte[] content = null;
+                    if (isFlate)
+                    {
+                        content = TryInflateZlib(data, dataStart, streamLen);
+                    }
+                    else
+                    {
+                        content = new byte[streamLen];
+                        Buffer.BlockCopy(data, dataStart, content, 0, streamLen);
+                    }
+                    if (content != null && content.Length > 0)
+                    {
+                        ExtractOperatorsFromStream(content, sb);
+                    }
+                }
+                pos = eIdx + endMarker.Length;
+            }
+            return sb.ToString();
+        }
+
+        private static byte[] TryInflateZlib(byte[] data, int offset, int length)
+        {
+            try
+            {
+                int skip = 0;
+                if (length > 2 && data[offset] == 0x78) skip = 2;
+                using (var input = new MemoryStream(data, offset + skip, Math.Max(0, length - skip)))
+                using (var deflate = new DeflateStream(input, CompressionMode.Decompress))
+                using (var output = new MemoryStream())
+                {
+                    byte[] buf = new byte[8192];
+                    int read;
+                    int total = 0;
+                    while ((read = deflate.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        total += read;
+                        if (total > 8 * 1024 * 1024) break;
+                        output.Write(buf, 0, read);
+                    }
+                    return output.ToArray();
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static void ExtractOperatorsFromStream(byte[] content, StringBuilder sb)
+        {
+            string s = Encoding.GetEncoding(1252).GetString(content);
+            if (s.IndexOf("Tj", StringComparison.Ordinal) < 0 && s.IndexOf("TJ", StringComparison.Ordinal) < 0)
+                return;
+
+            // Literal strings before Tj
+            var tjMatches = Regex.Matches(s, @"\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj");
+            foreach (Match m in tjMatches)
+            {
+                string t = UnescapePdfLiteral(m.Groups[1].Value);
+                if (t.Length > 0) sb.Append(t).Append(' ');
+            }
+
+            // Hex strings <...> Tj (UTF-16BE if BOM or even ASCII hex)
+            var hexMatches = Regex.Matches(s, @"<([0-9A-Fa-f\s]+)>\s*Tj");
+            foreach (Match m in hexMatches)
+            {
+                string t = DecodePdfHex(m.Groups[1].Value);
+                if (t.Length > 0) sb.Append(t).Append(' ');
+            }
+
+            // Array TJ
+            var arrMatches = Regex.Matches(s, @"\[(.*?)\]\s*TJ", RegexOptions.Singleline);
+            foreach (Match m in arrMatches)
+            {
+                string inner = m.Groups[1].Value;
+                var partMatches = Regex.Matches(inner, @"\(([^()\\]*(?:\\.[^()\\]*)*)\)|<([0-9A-Fa-f\s]+)>");
+                foreach (Match pm in partMatches)
+                {
+                    if (pm.Groups[1].Success)
+                        sb.Append(UnescapePdfLiteral(pm.Groups[1].Value));
+                    else if (pm.Groups[2].Success)
+                        sb.Append(DecodePdfHex(pm.Groups[2].Value));
+                }
+                sb.Append('\n');
+            }
+        }
+
+        private static string UnescapePdfLiteral(string s)
+        {
+            var sb = new StringBuilder(s.Length);
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (s[i] == '\\' && i + 1 < s.Length)
+                {
+                    char next = s[++i];
+                    if (next == 'n') sb.Append('\n');
+                    else if (next == 'r') sb.Append('\r');
+                    else if (next == 't') sb.Append('\t');
+                    else if (next == '(' || next == ')' || next == '\\') sb.Append(next);
+                    else sb.Append(next);
+                }
+                else
+                {
+                    sb.Append(s[i]);
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static string DecodePdfHex(string hexRaw)
+        {
+            string hex = Regex.Replace(hexRaw, @"\s+", "");
+            if (hex.Length < 2) return "";
+            if (hex.Length % 2 == 1) hex += "0";
+            byte[] bytes = new byte[hex.Length / 2];
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                bytes[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
+            }
+            if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+            {
+                return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+            }
+            if (bytes.Length % 2 == 0 && bytes.Length >= 2 && bytes[0] == 0x00)
+            {
+                return Encoding.BigEndianUnicode.GetString(bytes);
+            }
+            return Encoding.GetEncoding(1252).GetString(bytes);
+        }
+
+        private static int CountUsefulChars(string s)
+        {
+            int count = 0;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                    (c >= '\u4e00' && c <= '\u9fa5'))
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        private static int IndexOfBytes(byte[] haystack, byte[] needle, int start)
+        {
+            int limit = haystack.Length - needle.Length;
+            for (int i = start; i <= limit; i++)
+            {
+                bool ok = true;
+                for (int j = 0; j < needle.Length; j++)
+                {
+                    if (haystack[i + j] != needle[j]) { ok = false; break; }
+                }
+                if (ok) return i;
+            }
+            return -1;
+        }
+    }
+
+    public static class DeepSeekClient
+    {
+        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 10 * 1024 * 1024 };
+        private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
+
+        public static string BuildChatUrl(string baseUrl)
+        {
+            string url = string.IsNullOrWhiteSpace(baseUrl) ? "https://api.deepseek.com" : baseUrl.Trim().TrimEnd('/');
+            if (url.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
+                return url;
+            if (url.EndsWith("/v1", StringComparison.OrdinalIgnoreCase))
+                return url + "/chat/completions";
+            return url + "/v1/chat/completions";
+        }
+
+        public static string MaskApiKey(string key)
+        {
+            if (string.IsNullOrWhiteSpace(key)) return "";
+            string k = key.Trim();
+            if (k.Length <= 8) return "****";
+            return k.Substring(0, 3) + "****" + k.Substring(k.Length - 4);
+        }
+
+        public static ConnectionTestResult TestConnection(AppSettings settings)
+        {
+            var res = new ConnectionTestResult();
+            if (settings == null || string.IsNullOrWhiteSpace(settings.api_key))
+            {
+                res.message = "请先填写 DeepSeek API Key。";
+                return res;
+            }
+
+            string model = string.IsNullOrWhiteSpace(settings.model) ? "deepseek-flash" : settings.model.Trim();
+            var payload = new Dictionary<string, object>();
+            payload["model"] = model;
+            payload["max_tokens"] = 16;
+            payload["temperature"] = 0;
+            payload["messages"] = new object[]
+            {
+                new Dictionary<string, object> { { "role", "user" }, { "content", "Reply OK" } }
+            };
+
+            var sw = Stopwatch.StartNew();
+            string err;
+            string reply = SendChatRequest(settings, payload, 25000, out err);
+            sw.Stop();
+            res.latency_ms = sw.ElapsedMilliseconds;
+
+            if (err != null)
+            {
+                res.ok = false;
+                res.message = err;
+                return res;
+            }
+
+            res.ok = true;
+            res.message = "连接成功（模型：" + model + "，耗时 " + res.latency_ms + " ms）";
+            if (!string.IsNullOrEmpty(reply))
+            {
+                // Keep message concise
+            }
+            return res;
+        }
+
+        public static ParsePaperResult ParseExamPaper(AppSettings settings, string examTitle, string paperText)
+        {
+            var result = new ParsePaperResult();
+            if (settings == null || string.IsNullOrWhiteSpace(settings.api_key))
+            {
+                result.error = "尚未配置 DeepSeek API Key，请先前往「设置」页面填写并保存。";
+                return result;
+            }
+            if (string.IsNullOrWhiteSpace(paperText))
+            {
+                result.error = "试卷内容为空。";
+                return result;
+            }
+
+            string text = paperText.Trim();
+            if (text.Length > 28000)
+            {
+                text = text.Substring(0, 28000);
+            }
+            result.extracted_chars = text.Length;
+
+            string systemPrompt =
+                "你是一名专业的英语试卷结构化解析助手。请阅读用户上传的英语试卷文本，严格输出合法 JSON 对象，不要输出任何额外说明或 markdown。" +
+                "JSON 结构必须为：\n" +
+                "{\"sections\":[{\"title\":\"一、单项选择\",\"questions\":[{\"no\":\"1\",\"type\":\"choice\",\"options\":[\"A\",\"B\",\"C\",\"D\"],\"score\":2,\"lines\":0,\"prompt_hint\":\"简短题干提示(10-28字)\",\"answer\":\"\"}]}]}\n" +
+                "规则：\n" +
+                "1. type 只能是以下 5 个值之一：choice（选择题）、judge（判断题）、fill（填空题/翻译填词/完成句子/补全对话）、short_answer（简答/问答/句型转换）、essay（作文/书面表达）。\n" +
+                "2. choice 的 options 填选项字母数组（通常 [\"A\",\"B\",\"C\",\"D\"]，若有3个选项则 [\"A\",\"B\",\"C\"]）；judge 的 options 填 [\"T\",\"F\"]；其他题型 options 填 []。\n" +
+                "3. score 为每小题分值（数字）。若试卷标明了大题总分但没标小题分值，请按小题数量合理均分。\n" +
+                "4. essay 题的 lines 填建议作答行数（通常 8-12，默认 10），其他题型 lines 填 0。\n" +
+                "5. answer 一律留空字符串 \"\"，由教师亲自录入。\n" +
+                "6. 保留原试卷大题顺序与小题题号（如 \"1\",\"2\"...），完整拆出每一道小题，不要遗漏。";
+
+            string userPrompt = "考试名称：" + (string.IsNullOrWhiteSpace(examTitle) ? "英语测验" : examTitle.Trim()) + "\n\n试卷内容：\n" + text;
+
+            string model = string.IsNullOrWhiteSpace(settings.model) ? "deepseek-flash" : settings.model.Trim();
+            var payload = new Dictionary<string, object>();
+            payload["model"] = model;
+            payload["temperature"] = 0.1;
+            payload["response_format"] = new Dictionary<string, object> { { "type", "json_object" } };
+            payload["messages"] = new object[]
+            {
+                new Dictionary<string, object> { { "role", "system" }, { "content", systemPrompt } },
+                new Dictionary<string, object> { { "role", "user" }, { "content", userPrompt } }
+            };
+
+            string err;
+            string rawContent = SendChatRequest(settings, payload, 120000, out err);
+            if (err != null)
+            {
+                result.error = err;
+                return result;
+            }
+
+            try
+            {
+                string jsonText = StripCodeFence(rawContent);
+                var parsed = Json.Deserialize<Dictionary<string, object>>(jsonText);
+                if (parsed == null || !parsed.ContainsKey("sections"))
+                {
+                    result.error = "AI 返回的数据缺少 sections 字段，请重试或手动编辑。";
+                    return result;
+                }
+
+                var rawSections = parsed["sections"] as System.Collections.ArrayList;
+                if (rawSections == null || rawSections.Count == 0)
+                {
+                    result.error = "AI 未能拆出有效大题，请检查试卷内容。";
+                    return result;
+                }
+
+                int autoNo = 1;
+                foreach (object sObj in rawSections)
+                {
+                    var sDict = sObj as Dictionary<string, object>;
+                    if (sDict == null) continue;
+                    var sec = new ExamSection();
+                    sec.title = GetString(sDict, "title", "未命名大题");
+
+                    var rawQs = sDict.ContainsKey("questions") ? sDict["questions"] as System.Collections.ArrayList : null;
+                    if (rawQs != null)
+                    {
+                        foreach (object qObj in rawQs)
+                        {
+                            var qDict = qObj as Dictionary<string, object>;
+                            if (qDict == null) continue;
+                            var q = new ExamQuestion();
+                            q.no = GetString(qDict, "no", autoNo.ToString());
+                            autoNo++;
+                            q.type = NormalizeType(GetString(qDict, "type", "choice"));
+                            q.score = GetDouble(qDict, "score", q.type == "essay" ? 10 : 2);
+                            q.prompt_hint = GetString(qDict, "prompt_hint", "");
+                            q.answer = "";
+                            q.lines = q.type == "essay" ? ClampInt((int)GetDouble(qDict, "lines", 10), 4, 24) : 0;
+
+                            if (q.type == "choice")
+                            {
+                                var opts = ReadStringList(qDict, "options");
+                                if (opts.Count < 2) opts = new List<string> { "A", "B", "C", "D" };
+                                q.options = opts;
+                            }
+                            else if (q.type == "judge")
+                            {
+                                q.options = new List<string> { "T", "F" };
+                            }
+                            sec.questions.Add(q);
+                        }
+                    }
+
+                    if (sec.questions.Count > 0) result.sections.Add(sec);
+                }
+
+                if (result.sections.Count == 0)
+                {
+                    result.error = "AI 未能识别出有效题目，请重试或手动添加。";
+                    return result;
+                }
+
+                result.ok = true;
+                return result;
+            }
+            catch (Exception ex)
+            {
+                result.error = "解析 AI 返回结果失败：" + ex.Message;
+                return result;
+            }
+        }
+
+        private static string SendChatRequest(AppSettings settings, Dictionary<string, object> payload, int timeoutMs, out string error)
+        {
+            error = null;
+            string url = BuildChatUrl(settings.api_base_url);
+            string bodyStr = Json.Serialize(payload);
+            byte[] bodyBytes = Utf8NoBom.GetBytes(bodyStr);
+
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.ContentType = "application/json; charset=utf-8";
+                req.Accept = "application/json";
+                req.Headers.Add("Authorization", "Bearer " + settings.api_key.Trim());
+                req.Timeout = timeoutMs;
+                req.ReadWriteTimeout = timeoutMs;
+                req.ContentLength = bodyBytes.Length;
+
+                using (var rs = req.GetRequestStream())
+                {
+                    rs.Write(bodyBytes, 0, bodyBytes.Length);
+                }
+
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var sr = new StreamReader(resp.GetResponseStream(), Utf8NoBom))
+                {
+                    string respText = sr.ReadToEnd();
+                    var root = Json.Deserialize<Dictionary<string, object>>(respText);
+                    var choices = root != null && root.ContainsKey("choices") ? root["choices"] as System.Collections.ArrayList : null;
+                    if (choices == null || choices.Count == 0)
+                    {
+                        error = "API 返回格式异常：缺少 choices。";
+                        return "";
+                    }
+                    var first = choices[0] as Dictionary<string, object>;
+                    var msg = first != null && first.ContainsKey("message") ? first["message"] as Dictionary<string, object> : null;
+                    string content = msg != null ? GetString(msg, "content", "") : "";
+                    return content;
+                }
+            }
+            catch (WebException wex)
+            {
+                if (wex.Response != null)
+                {
+                    try
+                    {
+                        using (var errResp = (HttpWebResponse)wex.Response)
+                        using (var sr = new StreamReader(errResp.GetResponseStream(), Utf8NoBom))
+                        {
+                            string errBody = sr.ReadToEnd();
+                            string msg = ExtractApiErrorMessage(errBody);
+                            error = "API 请求失败（HTTP " + (int)errResp.StatusCode + "）：" + msg;
+                            return "";
+                        }
+                    }
+                    catch { }
+                }
+                error = "连接 DeepSeek API 失败：" + wex.Message;
+                return "";
+            }
+            catch (Exception ex)
+            {
+                error = "调用 DeepSeek API 异常：" + ex.Message;
+                return "";
+            }
+        }
+
+        private static string ExtractApiErrorMessage(string raw)
+        {
+            try
+            {
+                var obj = Json.Deserialize<Dictionary<string, object>>(raw);
+                if (obj != null && obj.ContainsKey("error"))
+                {
+                    var errObj = obj["error"] as Dictionary<string, object>;
+                    if (errObj != null && errObj.ContainsKey("message"))
+                        return Convert.ToString(errObj["message"]);
+                }
+            }
+            catch { }
+            return raw.Length > 200 ? raw.Substring(0, 200) : raw;
+        }
+
+        private static string StripCodeFence(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return "";
+            string t = s.Trim();
+            if (t.StartsWith("```"))
+            {
+                int nl = t.IndexOf('\n');
+                if (nl >= 0) t = t.Substring(nl + 1);
+                int lastFence = t.LastIndexOf("```");
+                if (lastFence >= 0) t = t.Substring(0, lastFence);
+            }
+            int firstBrace = t.IndexOf('{');
+            int lastBrace = t.LastIndexOf('}');
+            if (firstBrace >= 0 && lastBrace > firstBrace)
+            {
+                t = t.Substring(firstBrace, lastBrace - firstBrace + 1);
+            }
+            return t.Trim();
+        }
+
+        private static string NormalizeType(string raw)
+        {
+            string t = (raw ?? "").Trim().ToLowerInvariant();
+            if (t == "choice" || t == "single_choice" || t == "mcq") return "choice";
+            if (t == "judge" || t == "true_false" || t == "tf") return "judge";
+            if (t == "fill" || t == "blank" || t == "fill_in_blank" || t == "cloze") return "fill";
+            if (t == "short_answer" || t == "qa" || t == "short") return "short_answer";
+            if (t == "essay" || t == "writing" || t == "composition") return "essay";
+            return "choice";
+        }
+
+        private static string GetString(Dictionary<string, object> dict, string key, string fallback)
+        {
+            if (dict == null || !dict.ContainsKey(key) || dict[key] == null) return fallback;
+            string s = Convert.ToString(dict[key]).Trim();
+            return s.Length == 0 ? fallback : s;
+        }
+
+        private static double GetDouble(Dictionary<string, object> dict, string key, double fallback)
+        {
+            if (dict == null || !dict.ContainsKey(key) || dict[key] == null) return fallback;
+            double v;
+            if (double.TryParse(Convert.ToString(dict[key]), out v) && v >= 0) return v;
+            return fallback;
+        }
+
+        private static List<string> ReadStringList(Dictionary<string, object> dict, string key)
+        {
+            var res = new List<string>();
+            if (dict == null || !dict.ContainsKey(key) || dict[key] == null) return res;
+            var arr = dict[key] as System.Collections.ArrayList;
+            if (arr == null) return res;
+            foreach (object o in arr)
+            {
+                if (o == null) continue;
+                string s = Convert.ToString(o).Trim();
+                if (s.Length > 0) res.Add(s);
+            }
+            return res;
+        }
+
+        private static int ClampInt(int val, int min, int max)
+        {
+            if (val < min) return min;
+            if (val > max) return max;
+            return val;
+        }
+    }
+}

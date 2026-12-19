@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>英批宝 - 测验</title>
+  <link rel="icon" href="/favicon.ico" />
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <link rel="stylesheet" href="/static/style.css?v=4" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">
+        <img src="/icon.png" alt="英批宝图标" />
+        <span class="brand-name">英批宝</span>
+      </a>
+
+      <nav class="nav-pills" aria-label="主导航">
+        <a class="nav-pill" href="/">首页</a>
+        <a class="nav-pill" href="/classes">班级</a>
+        <a class="nav-pill active" href="/exams">测验</a>
+        <a class="nav-pill" href="/paper">组卷</a>
+        <a class="nav-pill" href="/analytics">学情</a>
+        <a class="nav-pill" href="/settings">设置</a>
+      </nav>
+
+      <div class="user-bar">
+        <div class="user-chip">
+          <span class="user-avatar" id="user-avatar">师</span>
+          <span id="user-name">老师</span>
+        </div>
+        <form method="post" action="/logout" style="margin:0;">
+          <button type="submit" class="logout-btn">退出登录</button>
+        </form>
+      </div>
+    </div>
+  </header>
+
+  <main class="page">
+    <!-- 列表视图 -->
+    <div id="list-view">
+      <section class="page-header">
+        <div>
+          <h1 class="hero-title" style="margin-bottom:6px;">测验与答题卡</h1>
+          <div class="hero-meta">
+            <span class="class-summary-pill" id="exams-stats">正在加载测验...</span>
+            <a class="badge badge-coral" id="api-missing-pill" href="/settings" style="display:none;">未配置 DeepSeek API Key，去设置 →</a>
+          </div>
+        </div>
+        <button type="button" class="btn-primary" id="btn-new-exam" style="padding:10px 20px; font-size:14px;">+ 新建测验</button>
+      </section>
+
+      <div id="result-banner"></div>
+      <div id="exams-container">
+        <div class="loading-text">正在加载测验列表...</div>
+      </div>
+    </div>
+
+    <!-- 新建 / 编辑测验工作区 -->
+    <div id="editor-view" style="display:none;">
+      <div class="workspace-bar">
+        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+          <button type="button" class="btn-outline btn-sm" id="btn-back-list">← 返回测验列表</button>
+          <div class="step-pills">
+            <span class="step-pill active" id="step1-pill">1. 上传试卷</span>
+            <span class="step-pill" id="step2-pill">2. 核对题目与录入答案</span>
+          </div>
+        </div>
+        <span class="badge badge-neutral" id="editor-model-badge">模型：deepseek-flash</span>
+      </div>
+
+      <!-- 步骤 1 -->
+      <section class="card" id="step1-card">
+        <div class="card-head">
+          <div class="card-title-group">
+            <h2 class="card-title">上传试卷与考试信息</h2>
+            <span class="card-subtitle">DeepSeek 自动拆题、识别题型与分值</span>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label for="exam-title">考试名称</label>
+            <input type="text" class="form-input" id="exam-title" placeholder="例如：六年级上册 Unit 4 随堂小测" />
+          </div>
+          <div class="form-field">
+            <label for="exam-type">测验类型</label>
+            <select class="form-select" id="exam-type">
+              <option value="小测">小测</option>
+              <option value="月考">月考</option>
+              <option value="期中">期中</option>
+              <option value="期末">期末</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-field" style="margin-bottom:14px;">
+          <label>上传试卷文件</label>
+          <input type="file" id="paper-file-input" accept=".docx,.txt,.md,.pdf" style="display:none;" />
+          <div class="dropzone" id="paper-dropzone">
+            <div class="dropzone-title" id="paper-dropzone-title">点击选择或拖入试卷文件</div>
+            <div class="dropzone-sub">支持 .docx / .txt / .md / .pdf（扫描图片 PDF 建议先转文字或粘贴）</div>
+          </div>
+        </div>
+
+        <details style="margin-bottom:14px;">
+          <summary style="cursor:pointer; color:var(--ink-secondary); font-size:13px; font-weight:600; margin-bottom:8px;">或直接粘贴试卷文本</summary>
+          <textarea class="textarea-input" id="paper-text-input" placeholder="在这里粘贴英语试卷全文..."></textarea>
+        </details>
+
+        <div class="btn-row">
+          <button type="button" class="btn-primary" id="btn-ai-parse">AI 自动拆题</button>
+          <button type="button" class="btn-outline" id="btn-manual-start">跳过 AI，手动添加题目</button>
+          <a href="/settings" class="btn-danger-ghost" style="margin-left:auto; color:var(--teal);">设置 API Key</a>
+        </div>
+        <div id="parse-status"></div>
+      </section>
+
+      <!-- 步骤 2 -->
+      <div id="step2-area" style="display:none;">
+        <div class="editor-summary-bar">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <strong id="editor-exam-heading">未命名测验</strong>
+            <span class="badge badge-teal" id="editor-totals-badge">共 0 题 · 0 分</span>
+            <span class="badge badge-neutral" id="editor-answered-badge">待填答案 0 题</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn-outline btn-sm" id="btn-add-section">+ 添加大题</button>
+            <button type="button" class="btn-primary" id="btn-save-generate">保存并生成矢量 PDF 答题卡</button>
+          </div>
+        </div>
+
+        <div id="editor-status" style="margin-bottom:12px;"></div>
+        <div id="sections-container"></div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      var examsList = [];
+      var hasApiKey = false;
+      var currentModel = "deepseek-flash";
+      var selectedPaperFile = null;
+      var editingExamId = "";
+      var editorSections = [];
+
+      function escapeHtml(str) {
+        return String(str == null ? "" : str)
+          .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+      }
+
+      function setAlert(elId, type, htmlContent) {
+        var el = document.getElementById(elId);
+        if (!htmlContent) { el.innerHTML = ""; return; }
+        el.innerHTML = '<div class="alert-inline alert-' + type + '">' + htmlContent + '</div>';
+      }
+
+      function estimateFillMm(answer) {
+        var a = String(answer || "").trim();
+        if (!a) return 38;
+        var w = 0;
+        for (var i = 0; i < a.length; i++) {
+          var code = a.charCodeAt(i);
+          if (a[i] === " " || a[i] === "\t") w += 2.4;
+          else if (code > 127) w += 6.2;
+          else w += 3.4;
+        }
+        w += 12;
+        if (w < 24) w = 24;
+        return Math.round(w);
+      }
+
+      function renderExamsList() {
+        var container = document.getElementById("exams-container");
+        document.getElementById("exams-stats").textContent = "共 " + examsList.length + " 份测验";
+        document.getElementById("api-missing-pill").style.display = hasApiKey ? "none" : "inline-flex";
+
+        if (!examsList.length) {
+          container.innerHTML =
+            '<div class="empty-state">' +
+              '<div class="empty-icon">✎</div>' +
+              '<h2>还没有创建测验</h2>' +
+              '<p>点击右上角「+ 新建测验」，上传试卷由 DeepSeek 自动拆题，录入答案后即可生成高精度矢量 PDF 答题卡。</p>' +
+              '<button type="button" class="btn-primary" id="empty-new-exam">+ 新建第一个测验</button>' +
+            '</div>';
+          document.getElementById("empty-new-exam").addEventListener("click", function () { openEditor(null); });
+          return;
+        }
+
+        var html = '<div class="exam-grid">';
+        for (var i = 0; i < examsList.length; i++) {
+          var ex = examsList[i];
+          html +=
+            '<article class="exam-card">' +
+              '<div class="class-card-head">' +
+                '<div class="class-card-title-row">' +
+                  '<span class="badge badge-neutral">' + escapeHtml(ex.exam_type || "小测") + '</span>' +
+                  '<h2 class="class-card-title" style="font-size:17px;">' + escapeHtml(ex.title) + '</h2>' +
+                '</div>' +
+                '<span class="badge badge-teal">' + ex.total_score + ' 分</span>' +
+              '</div>' +
+              '<div class="class-card-meta">' +
+                '<span>' + escapeHtml(ex.date || "") + '</span>' +
+                '<span>共 ' + ex.question_count + ' 题</span>' +
+                '<span>' + ((ex.sections && ex.sections.length) || 0) + ' 个大题</span>' +
+              '</div>' +
+              '<div class="exam-card-actions">' +
+                '<a class="btn-primary btn-sm" href="/api/exams/pdf?id=' + encodeURIComponent(ex.id) + '" target="_blank">预览矢量 PDF</a>' +
+                '<a class="btn-outline btn-sm" href="/api/exams/pdf?id=' + encodeURIComponent(ex.id) + '&download=1">下载答题卡</a>' +
+                '<button type="button" class="btn-outline btn-sm" data-edit-id="' + escapeHtml(ex.id) + '">编辑答案</button>' +
+                '<button type="button" class="btn-danger-ghost" data-del-id="' + escapeHtml(ex.id) + '" data-del-title="' + escapeHtml(ex.title) + '">删除</button>' +
+              '</div>' +
+            '</article>';
+        }
+        html += '</div>';
+        container.innerHTML = html;
+
+        var editBtns = container.querySelectorAll("[data-edit-id]");
+        for (var e = 0; e < editBtns.length; e++) {
+          editBtns[e].addEventListener("click", function () {
+            var id = this.getAttribute("data-edit-id");
+            for (var k = 0; k < examsList.length; k++) {
+              if (examsList[k].id === id) { openEditor(examsList[k]); break; }
+            }
+          });
+        }
+        var delBtns = container.querySelectorAll("[data-del-id]");
+        for (var d = 0; d < delBtns.length; d++) {
+          delBtns[d].addEventListener("click", function () {
+            deleteExam(this.getAttribute("data-del-id"), this.getAttribute("data-del-title"));
+          });
+        }
+      }
+
+      function loadExams() {
+        fetch("/api/exams", { credentials: "same-origin" })
+          .then(function (r) {
+            if (r.status === 401) { window.location.href = "/login"; return null; }
+            return r.json();
+          })
+          .then(function (d) {
+            if (!d) return;
+            if (d.username) {
+              document.getElementById("user-name").textContent = d.username;
+              document.getElementById("user-avatar").textContent = d.username.slice(0, 1).toUpperCase();
+            }
+            examsList = d.exams || [];
+            hasApiKey = !!d.has_api_key;
+            currentModel = d.model || "deepseek-flash";
+            document.getElementById("editor-model-badge").textContent = "模型：" + currentModel;
+            renderExamsList();
+          });
+      }
+
+      function showListView() {
+        document.getElementById("editor-view").style.display = "none";
+        document.getElementById("list-view").style.display = "block";
+      }
+
+      function openEditor(examObj) {
+        document.getElementById("list-view").style.display = "none";
+        document.getElementById("editor-view").style.display = "block";
+        setAlert("parse-status", "", "");
+        setAlert("editor-status", "", "");
+        selectedPaperFile = null;
+        document.getElementById("paper-file-input").value = "";
+        document.getElementById("paper-dropzone-title").textContent = "点击选择或拖入试卷文件";
+        document.getElementById("paper-text-input").value = "";
+
+        if (examObj) {
+          editingExamId = examObj.id || "";
+          document.getElementById("exam-title").value = examObj.title || "";
+          document.getElementById("exam-type").value = examObj.exam_type || "小测";
+          editorSections = JSON.parse(JSON.stringify(examObj.sections || []));
+          showStep2();
+        } else {
+          editingExamId = "";
+          document.getElementById("exam-title").value = "";
+          document.getElementById("exam-type").value = "小测";
+          editorSections = [];
+          document.getElementById("step1-pill").className = "step-pill active";
+          document.getElementById("step2-pill").className = "step-pill";
+          document.getElementById("step2-area").style.display = "none";
+        }
+      }
+
+      function showStep2() {
+        document.getElementById("step1-pill").className = "step-pill done";
+        document.getElementById("step2-pill").className = "step-pill active";
+        document.getElementById("step2-area").style.display = "block";
+        renderSections();
+      }
+
+      function updateSummaryBar() {
+        var title = document.getElementById("exam-title").value.trim() || "未命名测验";
+        document.getElementById("editor-exam-heading").textContent = title;
+        var qCount = 0, total = 0, missing = 0;
+        for (var i = 0; i < editorSections.length; i++) {
+          var qs = editorSections[i].questions || [];
+          for (var j = 0; j < qs.length; j++) {
+            qCount++;
+            total += Number(qs[j].score || 0);
+            if (qs[j].type !== "essay" && !String(qs[j].answer || "").trim()) missing++;
+          }
+        }
+        document.getElementById("editor-totals-badge").textContent = "共 " + qCount + " 题 · " + (Math.round(total * 100) / 100) + " 分";
+        var ansBadge = document.getElementById("editor-answered-badge");
+        if (missing === 0) {
+          ansBadge.className = "badge badge-teal";
+          ansBadge.textContent = "答案已录入完整（作文留空）";
+        } else {
+          ansBadge.className = "badge badge-coral";
+          ansBadge.textContent = "待填答案 " + missing + " 题";
+        }
+      }
+
+      function renderSections() {
+        var container = document.getElementById("sections-container");
+        var html = "";
+        for (var si = 0; si < editorSections.length; si++) {
+          var sec = editorSections[si];
+          var qs = sec.questions || [];
+          html +=
+            '<div class="section-card" data-sec="' + si + '">' +
+              '<div class="section-card-head">' +
+                '<input type="text" class="form-input sec-title-inp" data-sec="' + si + '" value="' + escapeHtml(sec.title) + '" placeholder="大题名称，如 一、单项选择" style="max-width:340px; font-weight:700;" />' +
+                '<span class="badge badge-neutral">' + qs.length + ' 小题</span>' +
+                '<button type="button" class="btn-outline btn-sm add-q-btn" data-sec="' + si + '">+ 添加小题</button>' +
+                '<button type="button" class="btn-danger-ghost del-sec-btn" data-sec="' + si + '">删除大题</button>' +
+              '</div>' +
+              '<div class="q-list">';
+
+          for (var qi = 0; qi < qs.length; qi++) {
+            var q = qs[qi];
+            var answerCtrl = "";
+            if (q.type === "choice") {
+              var opts = (q.options && q.options.length >= 2) ? q.options : ["A", "B", "C", "D"];
+              answerCtrl = '<div class="q-opt-group">';
+              for (var oi = 0; oi < opts.length; oi++) {
+                var sel = (q.answer === opts[oi]) ? " selected" : "";
+                answerCtrl += '<button type="button" class="opt-pick' + sel + '" data-sec="' + si + '" data-q="' + qi + '" data-val="' + escapeHtml(opts[oi]) + '">' + escapeHtml(opts[oi]) + '</button>';
+              }
+              answerCtrl += '</div>';
+            } else if (q.type === "judge") {
+              var tSel = q.answer === "T" ? " selected" : "";
+              var fSel = q.answer === "F" ? " selected" : "";
+              answerCtrl =
+                '<div class="q-opt-group">' +
+                  '<button type="button" class="opt-pick' + tSel + '" data-sec="' + si + '" data-q="' + qi + '" data-val="T">T</button>' +
+                  '<button type="button" class="opt-pick' + fSel + '" data-sec="' + si + '" data-q="' + qi + '" data-val="F">F</button>' +
+                '</div>';
+            } else if (q.type === "essay") {
+              answerCtrl =
+                '<div style="display:flex; align-items:center; gap:8px;">' +
+                  '<span class="badge badge-neutral">作文题留空即可</span>' +
+                  '<input type="number" min="4" max="24" class="form-input q-lines-inp" data-sec="' + si + '" data-q="' + qi + '" value="' + (q.lines || 10) + '" style="width:68px; padding:5px 8px;" title="答题卡行数" />' +
+                  '<span class="width-tag">行</span>' +
+                '</div>';
+            } else {
+              answerCtrl =
+                '<div style="display:flex; align-items:center; gap:6px;">' +
+                  '<input type="text" class="form-input q-ans-inp" data-sec="' + si + '" data-q="' + qi + '" value="' + escapeHtml(q.answer || "") + '" placeholder="输入标准答案" style="padding:6px 10px;" />' +
+                  '<span class="width-tag" id="wtag-' + si + '-' + qi + '">≈' + estimateFillMm(q.answer) + 'mm</span>' +
+                '</div>';
+            }
+
+            html +=
+              '<div class="q-row" id="qrow-' + si + '-' + qi + '">' +
+                '<input type="text" class="form-input q-no-inp" data-sec="' + si + '" data-q="' + qi + '" value="' + escapeHtml(q.no) + '" placeholder="题号" style="padding:6px 8px;" />' +
+                '<select class="form-select q-type-sel" data-sec="' + si + '" data-q="' + qi + '" style="padding:6px 6px;">' +
+                  '<option value="choice"' + (q.type === "choice" ? " selected" : "") + '>选择题</option>' +
+                  '<option value="judge"' + (q.type === "judge" ? " selected" : "") + '>判断题</option>' +
+                  '<option value="fill"' + (q.type === "fill" ? " selected" : "") + '>填空题</option>' +
+                  '<option value="short_answer"' + (q.type === "short_answer" ? " selected" : "") + '>简答题</option>' +
+                  '<option value="essay"' + (q.type === "essay" ? " selected" : "") + '>作文题</option>' +
+                '</select>' +
+                '<input type="number" step="0.5" min="0" class="form-input q-score-inp" data-sec="' + si + '" data-q="' + qi + '" value="' + (q.score != null ? q.score : 0) + '" placeholder="分值" style="padding:6px 8px;" />' +
+                answerCtrl +
+                '<span class="q-row-hint" title="' + escapeHtml(q.prompt_hint || "") + '">' + escapeHtml(q.prompt_hint || "") + '</span>' +
+                '<button type="button" class="icon-del-btn del-q-btn" data-sec="' + si + '" data-q="' + qi + '" title="删除此题">×</button>' +
+              '</div>';
+          }
+          html += '</div></div>';
+        }
+        container.innerHTML = html;
+        bindSectionEvents();
+        updateSummaryBar();
+      }
+
+      function bindSectionEvents() {
+        var container = document.getElementById("sections-container");
+
+        var titleInps = container.querySelectorAll(".sec-title-inp");
+        for (var i = 0; i < titleInps.length; i++) {
+          titleInps[i].addEventListener("input", function () {
+            editorSections[+this.dataset.sec].title = this.value;
+          });
+        }
+
+        var addQBtns = container.querySelectorAll(".add-q-btn");
+        for (var a = 0; a < addQBtns.length; a++) {
+          addQBtns[a].addEventListener("click", function () {
+            var si = +this.dataset.sec;
+            var qs = editorSections[si].questions;
+            var defaultType = qs.length ? qs[qs.length - 1].type : "choice";
+            var totalQ = 0;
+            for (var x = 0; x < editorSections.length; x++) totalQ += editorSections[x].questions.length;
+            qs.push({
+              no: String(totalQ + 1),
+              type: defaultType,
+              options: defaultType === "choice" ? ["A", "B", "C", "D"] : (defaultType === "judge" ? ["T", "F"] : []),
+              score: defaultType === "essay" ? 10 : 2,
+              lines: defaultType === "essay" ? 10 : 0,
+              prompt_hint: "",
+              answer: ""
+            });
+            renderSections();
+          });
+        }
+
+        var delSecBtns = container.querySelectorAll(".del-sec-btn");
+        for (var ds = 0; ds < delSecBtns.length; ds++) {
+          delSecBtns[ds].addEventListener("click", function () {
+            editorSections.splice(+this.dataset.sec, 1);
+            renderSections();
+          });
+        }
+
+        var delQBtns = container.querySelectorAll(".del-q-btn");
+        for (var dq = 0; dq < delQBtns.length; dq++) {
+          delQBtns[dq].addEventListener("click", function () {
+            editorSections[+this.dataset.sec].questions.splice(+this.dataset.q, 1);
+            renderSections();
+          });
+        }
+
+        var noInps = container.querySelectorAll(".q-no-inp");
+        for (var n = 0; n < noInps.length; n++) {
+          noInps[n].addEventListener("input", function () {
+            editorSections[+this.dataset.sec].questions[+this.dataset.q].no = this.value;
+          });
+        }
+
+        var typeSels = container.querySelectorAll(".q-type-sel");
+        for (var t = 0; t < typeSels.length; t++) {
+          typeSels[t].addEventListener("change", function () {
+            var q = editorSections[+this.dataset.sec].questions[+this.dataset.q];
+            q.type = this.value;
+            q.answer = "";
+            if (q.type === "choice") { q.options = ["A", "B", "C", "D"]; q.lines = 0; }
+            else if (q.type === "judge") { q.options = ["T", "F"]; q.lines = 0; }
+            else if (q.type === "essay") { q.options = []; q.lines = q.lines || 10; }
+            else { q.options = []; q.lines = 0; }
+            renderSections();
+          });
+        }
+
+        var scoreInps = container.querySelectorAll(".q-score-inp");
+        for (var sc = 0; sc < scoreInps.length; sc++) {
+          scoreInps[sc].addEventListener("input", function () {
+            editorSections[+this.dataset.sec].questions[+this.dataset.q].score = parseFloat(this.value) || 0;
+            updateSummaryBar();
+          });
+        }
+
+        var optBtns = container.querySelectorAll(".opt-pick");
+        for (var ob = 0; ob < optBtns.length; ob++) {
+          optBtns[ob].addEventListener("click", function () {
+            var si = +this.dataset.sec, qi = +this.dataset.q, val = this.dataset.val;
+            editorSections[si].questions[qi].answer = val;
+            var group = this.parentNode.querySelectorAll(".opt-pick");
+            for (var g = 0; g < group.length; g++) group[g].classList.remove("selected");
+            this.classList.add("selected");
+            var rowEl = document.getElementById("qrow-" + si + "-" + qi);
+            if (rowEl) rowEl.classList.remove("missing-answer");
+            updateSummaryBar();
+          });
+        }
+
+        var ansInps = container.querySelectorAll(".q-ans-inp");
+        for (var ai = 0; ai < ansInps.length; ai++) {
+          ansInps[ai].addEventListener("input", function () {
+            var si = +this.dataset.sec, qi = +this.dataset.q;
+            editorSections[si].questions[qi].answer = this.value;
+            var wt = document.getElementById("wtag-" + si + "-" + qi);
+            if (wt) wt.textContent = "≈" + estimateFillMm(this.value) + "mm";
+            var rowEl = document.getElementById("qrow-" + si + "-" + qi);
+            if (rowEl && this.value.trim()) rowEl.classList.remove("missing-answer");
+            updateSummaryBar();
+          });
+        }
+
+        var lineInps = container.querySelectorAll(".q-lines-inp");
+        for (var li = 0; li < lineInps.length; li++) {
+          lineInps[li].addEventListener("input", function () {
+            editorSections[+this.dataset.sec].questions[+this.dataset.q].lines = parseInt(this.value, 10) || 10;
+          });
+        }
+      }
+
+      // Dropzone binding
+      var dropzone = document.getElementById("paper-dropzone");
+      var fileInput = document.getElementById("paper-file-input");
+      dropzone.addEventListener("click", function () { fileInput.click(); });
+      fileInput.addEventListener("change", function () {
+        if (this.files && this.files[0]) {
+          selectedPaperFile = this.files[0];
+          document.getElementById("paper-dropzone-title").textContent = "已选择：" + selectedPaperFile.name;
+        }
+      });
+      dropzone.addEventListener("dragover", function (e) { e.preventDefault(); dropzone.classList.add("dragover"); });
+      dropzone.addEventListener("dragleave", function () { dropzone.classList.remove("dragover"); });
+      dropzone.addEventListener("drop", function (e) {
+        e.preventDefault();
+        dropzone.classList.remove("dragover");
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+          selectedPaperFile = e.dataTransfer.files[0];
+          document.getElementById("paper-dropzone-title").textContent = "已选择：" + selectedPaperFile.name;
+        }
+      });
+
+      document.getElementById("exam-title").addEventListener("input", updateSummaryBar);
+
+      document.getElementById("btn-ai-parse").addEventListener("click", function () {
+        var title = document.getElementById("exam-title").value.trim();
+        var pasted = document.getElementById("paper-text-input").value.trim();
+        if (!title) { setAlert("parse-status", "error", "请先输入考试名称。"); return; }
+        if (!selectedPaperFile && !pasted) { setAlert("parse-status", "error", "请上传试卷文件或粘贴试卷文本。"); return; }
+
+        var btn = this;
+        btn.disabled = true;
+        setAlert("parse-status", "warn", "正在调用 " + escapeHtml(currentModel) + " 自动拆题并识别题型分值，请稍候...");
+
+        var fd = new FormData();
+        fd.append("title", title);
+        fd.append("paper_text", pasted);
+        if (selectedPaperFile) fd.append("file", selectedPaperFile, selectedPaperFile.name);
+
+        fetch("/api/exams/parse-paper", { method: "POST", credentials: "same-origin", body: fd })
+          .then(function (r) {
+            if (r.status === 401) { window.location.href = "/login"; return null; }
+            return r.json();
+          })
+          .then(function (d) {
+            btn.disabled = false;
+            if (!d) return;
+            if (!d.ok) {
+              setAlert("parse-status", "error", escapeHtml(d.error || "拆题失败"));
+              return;
+            }
+            editorSections = d.sections || [];
+            setAlert("parse-status", "ok", "拆题完成！已识别 " + editorSections.length + " 个大题，请在下方核对并录入标准答案（作文题留空即可）。");
+            showStep2();
+          })
+          .catch(function () {
+            btn.disabled = false;
+            setAlert("parse-status", "error", "请求超时或网络异常，请重试。");
+          });
+      });
+
+      document.getElementById("btn-manual-start").addEventListener("click", function () {
+        if (!document.getElementById("exam-title").value.trim()) {
+          setAlert("parse-status", "error", "请先输入考试名称。");
+          return;
+        }
+        if (!editorSections.length) {
+          editorSections = [
+            { title: "一、单项选择", questions: [{ no: "1", type: "choice", options: ["A", "B", "C", "D"], score: 2, lines: 0, prompt_hint: "", answer: "" }] },
+            { title: "二、填空题", questions: [{ no: "2", type: "fill", options: [], score: 2, lines: 0, prompt_hint: "", answer: "" }] },
+            { title: "三、书面表达", questions: [{ no: "3", type: "essay", options: [], score: 10, lines: 10, prompt_hint: "", answer: "" }] }
+          ];
+        }
+        setAlert("parse-status", "", "");
+        showStep2();
+      });
+
+      document.getElementById("btn-add-section").addEventListener("click", function () {
+        editorSections.push({
+          title: "新大题",
+          questions: [{ no: "1", type: "choice", options: ["A", "B", "C", "D"], score: 2, lines: 0, prompt_hint: "", answer: "" }]
+        });
+        renderSections();
+      });
+
+      document.getElementById("btn-save-generate").addEventListener("click", function () {
+        var title = document.getElementById("exam-title").value.trim();
+        var examType = document.getElementById("exam-type").value;
+        if (!title) { setAlert("editor-status", "error", "请输入考试名称。"); return; }
+
+        var missingCount = 0;
+        var firstMissingEl = null;
+        for (var i = 0; i < editorSections.length; i++) {
+          var qs = editorSections[i].questions || [];
+          for (var j = 0; j < qs.length; j++) {
+            var rowEl = document.getElementById("qrow-" + i + "-" + j);
+            if (qs[j].type !== "essay" && !String(qs[j].answer || "").trim()) {
+              missingCount++;
+              if (rowEl) {
+                rowEl.classList.add("missing-answer");
+                if (!firstMissingEl) firstMissingEl = rowEl;
+              }
+            } else if (rowEl) {
+              rowEl.classList.remove("missing-answer");
+            }
+          }
+        }
+        if (missingCount > 0) {
+          setAlert("editor-status", "error", "还有 " + missingCount + " 道非作文题未填写标准答案（已标红）。作文题留空即可。");
+          if (firstMissingEl) firstMissingEl.scrollIntoView({ behavior: "smooth", block: "center" });
+          return;
+        }
+
+        var btn = this;
+        btn.disabled = true;
+        setAlert("editor-status", "", "");
+
+        fetch("/api/exams", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: editingExamId,
+            title: title,
+            exam_type: examType,
+            sections: editorSections
+          })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            btn.disabled = false;
+            if (!d || !d.ok) {
+              setAlert("editor-status", "error", (d && d.error) || "保存失败");
+              return;
+            }
+            var ex = d.exam;
+            showListView();
+            setAlert(
+              "result-banner",
+              "ok",
+              "已保存「" + escapeHtml(ex.title) + "」并生成矢量 PDF 答题卡！ " +
+              '<a href="/api/exams/pdf?id=' + encodeURIComponent(ex.id) + '" target="_blank" style="color:#1E7B6D; font-weight:700; text-decoration:underline; margin:0 8px;">直接预览 PDF</a>' +
+              '<a href="/api/exams/pdf?id=' + encodeURIComponent(ex.id) + '&download=1" style="color:#1E7B6D; font-weight:700; text-decoration:underline;">下载 PDF 答题卡</a>'
+            );
+            loadExams();
+          })
+          .catch(function () {
+            btn.disabled = false;
+            setAlert("editor-status", "error", "网络错误，请重试。");
+          });
+      });
+
+      function deleteExam(id, title) {
+        if (!window.confirm("确定删除测验「" + title + "」吗？")) return;
+        fetch("/api/exams/delete", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: id })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (d) { if (d && d.ok) loadExams(); });
+      }
+
+      document.getElementById("btn-new-exam").addEventListener("click", function () { openEditor(null); });
+      document.getElementById("btn-back-list").addEventListener("click", showListView);
+
+      loadExams();
+    })();
+  </script>
+</body>
+</html>
