@@ -32,6 +32,41 @@ namespace YingPiBao
         public string expires_at { get; set; }
     }
 
+    public class ClassRecord
+    {
+        public string id { get; set; }
+        public int grade { get; set; }
+        public int class_no { get; set; }
+        public string name { get; set; }
+        public string short_name { get; set; }
+        public string created_at { get; set; }
+        public List<StudentRecord> students { get; set; }
+
+        public ClassRecord()
+        {
+            students = new List<StudentRecord>();
+        }
+    }
+
+    public class CreateClassRequest
+    {
+        public int grade { get; set; }
+        public int class_no { get; set; }
+        public List<StudentRecord> students { get; set; }
+    }
+
+    public class UpdateRosterRequest
+    {
+        public string id { get; set; }
+        public string mode { get; set; }
+        public List<StudentRecord> students { get; set; }
+    }
+
+    public class DeleteClassRequest
+    {
+        public string id { get; set; }
+    }
+
     internal class MultipartPart
     {
         public string Name;
@@ -41,7 +76,7 @@ namespace YingPiBao
 
     internal static class Program
     {
-        private const int MaxBodyBytes = 1048576; // 1 MB
+        private const int MaxBodyBytes = 10485760; // 10 MB
         private const int SessionDays = 90;
         private const int SessionMaxAgeSeconds = 7776000; // 90 * 86400
         private const string SessionCookieName = "ypb_session";
@@ -58,6 +93,7 @@ namespace YingPiBao
         private static string _usersPath;
         private static string _sessionsPath;
         private static string _dashboardPath;
+        private static string _classesPath;
         private static AuthConfig _authConfig;
 
         private static void Main(string[] args)
@@ -72,6 +108,7 @@ namespace YingPiBao
             _usersPath = Path.Combine(_dataDir, "users.json");
             _sessionsPath = Path.Combine(_dataDir, "sessions.json");
             _dashboardPath = Path.Combine(_dataDir, "dashboard.json");
+            _classesPath = Path.Combine(_dataDir, "classes.json");
 
             Directory.CreateDirectory(_dataDir);
             Directory.CreateDirectory(_secretsDir);
@@ -79,6 +116,7 @@ namespace YingPiBao
             EnsureSecretsAndConfig();
             EnsureJsonArrayFile(_usersPath);
             EnsureJsonArrayFile(_sessionsPath);
+            EnsureJsonArrayFile(_classesPath);
             EnsureDashboardData();
 
             var listener = new HttpListener();
@@ -522,6 +560,59 @@ namespace YingPiBao
             WriteAllTextAtomic(_sessionsPath, Json.Serialize(sessions));
         }
 
+        private static List<ClassRecord> LoadClassesUnlocked()
+        {
+            if (!File.Exists(_classesPath)) return new List<ClassRecord>();
+            string raw = File.ReadAllText(_classesPath, Utf8NoBom);
+            var list = Json.Deserialize<List<ClassRecord>>(raw) ?? new List<ClassRecord>();
+            list.Sort(delegate(ClassRecord a, ClassRecord b)
+            {
+                int g = a.grade.CompareTo(b.grade);
+                return g != 0 ? g : a.class_no.CompareTo(b.class_no);
+            });
+            return list;
+        }
+
+        private static void SaveClassesUnlocked(List<ClassRecord> classes)
+        {
+            classes.Sort(delegate(ClassRecord a, ClassRecord b)
+            {
+                int g = a.grade.CompareTo(b.grade);
+                return g != 0 ? g : a.class_no.CompareTo(b.class_no);
+            });
+            WriteAllTextAtomic(_classesPath, Json.Serialize(classes));
+        }
+
+        private static string GradeToChineseShort(int grade)
+        {
+            string[] names = new string[] { "", "一", "二", "三", "四", "五", "六", "七", "八", "九" };
+            if (grade >= 1 && grade <= 9) return names[grade];
+            return grade.ToString();
+        }
+
+        private static List<StudentRecord> NormalizeStudentsList(List<StudentRecord> input)
+        {
+            var seen = new Dictionary<string, StudentRecord>(StringComparer.Ordinal);
+            if (input != null)
+            {
+                for (int i = 0; i < input.Count; i++)
+                {
+                    var st = input[i];
+                    if (st == null) continue;
+                    string normNo = RosterParser.NormalizeStudentNo(st.no, false);
+                    string cleanName = RosterParser.CleanName(st.name);
+                    if (normNo == null || cleanName == null) continue;
+                    seen[normNo] = new StudentRecord { no = normNo, name = cleanName };
+                }
+            }
+            var list = new List<StudentRecord>(seen.Values);
+            list.Sort(delegate(StudentRecord a, StudentRecord b)
+            {
+                return string.Compare(a.no, b.no, StringComparison.Ordinal);
+            });
+            return list;
+        }
+
         private static string GetAuthenticatedUsername(HttpListenerRequest request)
         {
             string token = GetCookieValue(request, SessionCookieName);
@@ -594,7 +685,31 @@ namespace YingPiBao
                 {
                     HandleDashboardApiGet(request, response);
                 }
-                else if (method == "GET" && (path == "/classes" || path == "/exams" || path == "/paper" || path == "/analytics" || path == "/settings"))
+                else if (method == "GET" && path == "/classes")
+                {
+                    HandleClassesPageGet(request, response);
+                }
+                else if (method == "GET" && path == "/api/classes")
+                {
+                    HandleClassesApiGet(request, response);
+                }
+                else if (method == "POST" && path == "/api/classes/parse-roster")
+                {
+                    HandleParseRosterPost(request, response);
+                }
+                else if (method == "POST" && path == "/api/classes")
+                {
+                    HandleCreateClassPost(request, response);
+                }
+                else if (method == "POST" && path == "/api/classes/roster")
+                {
+                    HandleUpdateRosterPost(request, response);
+                }
+                else if (method == "POST" && path == "/api/classes/delete")
+                {
+                    HandleDeleteClassPost(request, response);
+                }
+                else if (method == "GET" && (path == "/exams" || path == "/paper" || path == "/analytics" || path == "/settings"))
                 {
                     HandleSubpageGet(request, response, path);
                 }
@@ -684,15 +799,320 @@ namespace YingPiBao
             }
 
             string rawJson;
+            List<ClassRecord> realClasses;
             lock (DataLock)
             {
                 EnsureDashboardData();
                 rawJson = File.ReadAllText(_dashboardPath, Utf8NoBom);
+                realClasses = LoadClassesUnlocked();
             }
 
             var payload = Json.Deserialize<Dictionary<string, object>>(rawJson) ?? new Dictionary<string, object>();
             payload["username"] = username;
+            if (realClasses.Count > 0)
+            {
+                var summaryList = new List<Dictionary<string, object>>();
+                for (int i = 0; i < realClasses.Count; i++)
+                {
+                    var c = realClasses[i];
+                    var item = new Dictionary<string, object>();
+                    item["id"] = c.id;
+                    item["name"] = c.name;
+                    item["short"] = c.short_name;
+                    item["count"] = c.students != null ? c.students.Count : 0;
+                    summaryList.Add(item);
+                }
+                payload["classes"] = summaryList;
+            }
             SendJson(response, 200, Json.Serialize(payload));
+        }
+
+        private static void HandleClassesPageGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                Redirect(response, 302, "/login");
+                return;
+            }
+
+            string pagePath = Path.Combine(_webDir, "classes.html");
+            if (!File.Exists(pagePath))
+            {
+                SendText(response, 500, "Classes page missing");
+                return;
+            }
+
+            string html = File.ReadAllText(pagePath, Utf8NoBom);
+            response.Headers.Add("Cache-Control", "no-store");
+            SendHtml(response, 200, html);
+        }
+
+        private static void HandleClassesApiGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"error\":\"unauthorized\"}");
+                return;
+            }
+
+            List<ClassRecord> classes;
+            lock (DataLock)
+            {
+                classes = LoadClassesUnlocked();
+            }
+
+            var resp = new Dictionary<string, object>();
+            resp["ok"] = true;
+            resp["username"] = username;
+            resp["classes"] = classes;
+            SendJson(response, 200, Json.Serialize(resp));
+        }
+
+        private static void HandleParseRosterPost(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+
+            byte[] bodyBytes;
+            bool tooLarge;
+            if (!TryReadBody(request, out bodyBytes, out tooLarge))
+            {
+                SendJson(response, tooLarge ? 413 : 400, tooLarge ? "{\"ok\":false,\"error\":\"文件超过 10MB 限制\"}" : "{\"ok\":false,\"error\":\"请求体读取失败\"}");
+                return;
+            }
+
+            string boundary = ExtractBoundary(request.ContentType);
+            if (string.IsNullOrEmpty(boundary))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"请使用 multipart/form-data 上传花名册文件\"}");
+                return;
+            }
+
+            var parts = ParseMultipart(bodyBytes, boundary);
+            MultipartPart filePart = null;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                if (parts[i].Name == "file")
+                {
+                    filePart = parts[i];
+                    break;
+                }
+            }
+
+            if (filePart == null || filePart.Data == null || filePart.Data.Length == 0)
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"请选择需要上传的花名册文件\"}");
+                return;
+            }
+
+            var parsed = RosterParser.Parse(filePart.FileName, filePart.Data);
+            SendJson(response, 200, Json.Serialize(parsed));
+        }
+
+        private static void HandleCreateClassPost(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+
+            byte[] bodyBytes;
+            bool tooLarge;
+            if (!TryReadBody(request, out bodyBytes, out tooLarge))
+            {
+                SendJson(response, tooLarge ? 413 : 400, "{\"ok\":false,\"error\":\"请求无效\"}");
+                return;
+            }
+
+            CreateClassRequest req;
+            try
+            {
+                req = Json.Deserialize<CreateClassRequest>(Utf8NoBom.GetString(bodyBytes));
+            }
+            catch
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"JSON 格式错误\"}");
+                return;
+            }
+
+            if (req == null || req.grade < 1 || req.grade > 9 || req.class_no < 1 || req.class_no > 20)
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"请选择有效年级（1-9）和班级（1-20）\"}");
+                return;
+            }
+
+            var normalizedStudents = NormalizeStudentsList(req.students);
+            string gradeShort = GradeToChineseShort(req.grade);
+
+            ClassRecord created;
+            lock (DataLock)
+            {
+                var classes = LoadClassesUnlocked();
+                for (int i = 0; i < classes.Count; i++)
+                {
+                    if (classes[i].grade == req.grade && classes[i].class_no == req.class_no)
+                    {
+                        SendJson(response, 409, "{\"ok\":false,\"error\":\"该年级班级已存在，请直接管理其花名册\"}");
+                        return;
+                    }
+                }
+
+                created = new ClassRecord
+                {
+                    id = "cls_" + Guid.NewGuid().ToString("N").Substring(0, 12),
+                    grade = req.grade,
+                    class_no = req.class_no,
+                    name = gradeShort + "(" + req.class_no + ")班",
+                    short_name = gradeShort + req.class_no,
+                    created_at = DateTime.UtcNow.ToString("o"),
+                    students = normalizedStudents
+                };
+                classes.Add(created);
+                SaveClassesUnlocked(classes);
+            }
+
+            var resp = new Dictionary<string, object>();
+            resp["ok"] = true;
+            resp["class_item"] = created;
+            SendJson(response, 200, Json.Serialize(resp));
+        }
+
+        private static void HandleUpdateRosterPost(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+
+            byte[] bodyBytes;
+            bool tooLarge;
+            if (!TryReadBody(request, out bodyBytes, out tooLarge))
+            {
+                SendJson(response, tooLarge ? 413 : 400, "{\"ok\":false,\"error\":\"请求无效\"}");
+                return;
+            }
+
+            UpdateRosterRequest req;
+            try
+            {
+                req = Json.Deserialize<UpdateRosterRequest>(Utf8NoBom.GetString(bodyBytes));
+            }
+            catch
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"JSON 格式错误\"}");
+                return;
+            }
+
+            if (req == null || string.IsNullOrWhiteSpace(req.id))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"缺少班级 ID\"}");
+                return;
+            }
+
+            ClassRecord updated = null;
+            string mode = string.IsNullOrEmpty(req.mode) ? "replace" : req.mode.ToLowerInvariant();
+            lock (DataLock)
+            {
+                var classes = LoadClassesUnlocked();
+                for (int i = 0; i < classes.Count; i++)
+                {
+                    if (classes[i].id == req.id)
+                    {
+                        var incoming = NormalizeStudentsList(req.students);
+                        if (mode == "merge")
+                        {
+                            var combined = new List<StudentRecord>();
+                            if (classes[i].students != null) combined.AddRange(classes[i].students);
+                            combined.AddRange(incoming);
+                            classes[i].students = NormalizeStudentsList(combined);
+                        }
+                        else
+                        {
+                            classes[i].students = incoming;
+                        }
+                        updated = classes[i];
+                        SaveClassesUnlocked(classes);
+                        break;
+                    }
+                }
+            }
+
+            if (updated == null)
+            {
+                SendJson(response, 404, "{\"ok\":false,\"error\":\"未找到指定班级\"}");
+                return;
+            }
+
+            var resp = new Dictionary<string, object>();
+            resp["ok"] = true;
+            resp["class_item"] = updated;
+            SendJson(response, 200, Json.Serialize(resp));
+        }
+
+        private static void HandleDeleteClassPost(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+
+            byte[] bodyBytes;
+            bool tooLarge;
+            if (!TryReadBody(request, out bodyBytes, out tooLarge))
+            {
+                SendJson(response, tooLarge ? 413 : 400, "{\"ok\":false,\"error\":\"请求无效\"}");
+                return;
+            }
+
+            DeleteClassRequest req;
+            try
+            {
+                req = Json.Deserialize<DeleteClassRequest>(Utf8NoBom.GetString(bodyBytes));
+            }
+            catch
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"JSON 格式错误\"}");
+                return;
+            }
+
+            if (req == null || string.IsNullOrWhiteSpace(req.id))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"缺少班级 ID\"}");
+                return;
+            }
+
+            bool removed = false;
+            lock (DataLock)
+            {
+                var classes = LoadClassesUnlocked();
+                var keep = new List<ClassRecord>();
+                for (int i = 0; i < classes.Count; i++)
+                {
+                    if (classes[i].id == req.id) removed = true;
+                    else keep.Add(classes[i]);
+                }
+                if (removed) SaveClassesUnlocked(keep);
+            }
+
+            if (!removed)
+            {
+                SendJson(response, 404, "{\"ok\":false,\"error\":\"未找到指定班级\"}");
+                return;
+            }
+
+            SendJson(response, 200, "{\"ok\":true}");
         }
 
         private static void HandleSubpageGet(HttpListenerRequest request, HttpListenerResponse response, string path)

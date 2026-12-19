@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>英批宝 - 班级</title>
+  <link rel="icon" href="/favicon.ico" />
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">
+        <img src="/icon.png" alt="英批宝图标" />
+        <span class="brand-name">英批宝</span>
+      </a>
+
+      <nav class="nav-pills" aria-label="主导航">
+        <a class="nav-pill" href="/">首页</a>
+        <a class="nav-pill active" href="/classes">班级</a>
+        <a class="nav-pill" href="/exams">测验</a>
+        <a class="nav-pill" href="/paper">组卷</a>
+        <a class="nav-pill" href="/analytics">学情</a>
+        <a class="nav-pill" href="/settings">设置</a>
+      </nav>
+
+      <div class="user-bar">
+        <div class="user-chip">
+          <span class="user-avatar" id="user-avatar">师</span>
+          <span id="user-name">老师</span>
+        </div>
+        <form method="post" action="/logout" style="margin:0;">
+          <button type="submit" class="logout-btn">退出登录</button>
+        </form>
+      </div>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="page-header">
+      <div>
+        <h1 class="hero-title" style="margin-bottom:6px;">班级管理</h1>
+        <div class="hero-meta">
+          <span class="class-summary-pill" id="classes-stats">正在加载班级...</span>
+        </div>
+      </div>
+      <button type="button" class="btn-primary" id="btn-open-add" style="padding:10px 20px; font-size:14px;">+ 添加班级</button>
+    </section>
+
+    <div id="classes-container">
+      <div class="loading-text">正在加载班级列表...</div>
+    </div>
+  </main>
+
+  <!-- 添加班级弹窗 -->
+  <div class="modal-backdrop hidden" id="add-modal" role="dialog" aria-modal="true" aria-labelledby="add-modal-title">
+    <div class="modal-panel modal-wide">
+      <div class="modal-head">
+        <h3 class="modal-title" id="add-modal-title">添加班级</h3>
+        <button type="button" class="modal-close" id="add-modal-close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label for="select-grade">选择年级（1-9）</label>
+            <select class="form-select" id="select-grade">
+              <option value="1">一年级</option>
+              <option value="2">二年级</option>
+              <option value="3">三年级</option>
+              <option value="4">四年级</option>
+              <option value="5">五年级</option>
+              <option value="6" selected>六年级</option>
+              <option value="7">七年级</option>
+              <option value="8">八年级</option>
+              <option value="9">九年级</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="select-class-no">选择班级（1-20）</label>
+            <select class="form-select" id="select-class-no"></select>
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label>上传学生花名册</label>
+          <input type="file" id="add-roster-input" accept=".xlsx,.xls,.csv" style="display:none;" />
+          <div class="dropzone" id="add-dropzone">
+            <div class="dropzone-title" id="add-dropzone-title">点击选择或拖入学生花名册文件</div>
+            <div class="dropzone-sub">支持 .xlsx / .xls / .csv，自动识别三位数学号与姓名（如 001 张三）</div>
+          </div>
+        </div>
+
+        <div id="add-status"></div>
+
+        <div class="preview-box" id="add-preview-box" style="display:none;">
+          <div class="preview-head">
+            <span id="add-preview-title">已识别学生</span>
+            <button type="button" class="link-action" id="add-clear-file">重新上传</button>
+          </div>
+          <div class="roster-table-wrap">
+            <table class="roster-table">
+              <thead>
+                <tr>
+                  <th style="width:110px;">学号（3位）</th>
+                  <th>姓名</th>
+                </tr>
+              </thead>
+              <tbody id="add-preview-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn-outline" id="add-cancel">取消</button>
+        <button type="button" class="btn-primary" id="add-submit">确认添加班级</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 查看/管理花名册弹窗 -->
+  <div class="modal-backdrop hidden" id="roster-modal" role="dialog" aria-modal="true" aria-labelledby="roster-modal-title">
+    <div class="modal-panel modal-wide">
+      <div class="modal-head">
+        <h3 class="modal-title" id="roster-modal-title">花名册</h3>
+        <button type="button" class="modal-close" id="roster-modal-close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="toolbar-row">
+          <input type="text" class="form-input" id="roster-search" placeholder="搜索三位数学号或姓名..." style="flex:1; min-width:160px;" />
+          <span class="badge badge-teal" id="roster-count-badge">0 人</span>
+        </div>
+
+        <div class="preview-box" style="margin-top:0;">
+          <div class="roster-table-wrap" style="max-height:280px;">
+            <table class="roster-table">
+              <thead>
+                <tr>
+                  <th style="width:110px;">学号（3位）</th>
+                  <th>姓名</th>
+                  <th style="width:76px;">操作</th>
+                </tr>
+              </thead>
+              <tbody id="roster-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="quick-add-row">
+          <input type="text" class="form-input" id="quick-no" placeholder="如 001" maxlength="3" />
+          <input type="text" class="form-input" id="quick-name" placeholder="输入学生姓名" maxlength="20" />
+          <button type="button" class="btn-outline" id="quick-add-btn">添加学生</button>
+        </div>
+
+        <div class="import-mode-row">
+          <div class="radio-group">
+            <span>导入方式：</span>
+            <label><input type="radio" name="import-mode" value="replace" checked /> 覆盖原花名册</label>
+            <label><input type="radio" name="import-mode" value="merge" /> 合并追加</label>
+          </div>
+          <div>
+            <input type="file" id="reimport-input" accept=".xlsx,.xls,.csv" style="display:none;" />
+            <button type="button" class="btn-primary btn-sm" id="reimport-btn">上传 .xlsx/.xls/.csv 导入</button>
+          </div>
+        </div>
+
+        <div id="roster-status"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn-outline" id="roster-close-btn">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var classesList = [];
+      var addParsedStudents = [];
+      var currentRosterClass = null;
+
+      // Populate class number dropdown 1..20
+      var classNoSel = document.getElementById("select-class-no");
+      for (var n = 1; n <= 20; n++) {
+        var opt = document.createElement("option");
+        opt.value = String(n);
+        opt.textContent = n + "班";
+        classNoSel.appendChild(opt);
+      }
+
+      function escapeHtml(str) {
+        return String(str == null ? "" : str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function showModal(id) {
+        document.getElementById(id).classList.remove("hidden");
+      }
+
+      function hideModal(id) {
+        document.getElementById(id).classList.add("hidden");
+      }
+
+      function setAlert(elId, type, text) {
+        var el = document.getElementById(elId);
+        if (!text) {
+          el.innerHTML = "";
+          return;
+        }
+        el.innerHTML = '<div class="alert-inline alert-' + type + '">' + escapeHtml(text) + '</div>';
+      }
+
+      function formatStudentNoPreview(students) {
+        if (!students || !students.length) return "暂无学号";
+        var first = students[0].no;
+        var last = students[students.length - 1].no;
+        return first === last ? first : (first + " ~ " + last);
+      }
+
+      function renderClasses() {
+        var container = document.getElementById("classes-container");
+        var totalStudents = 0;
+        for (var i = 0; i < classesList.length; i++) {
+          totalStudents += (classesList[i].students ? classesList[i].students.length : 0);
+        }
+        document.getElementById("classes-stats").textContent =
+          "共 " + classesList.length + " 个班级 · " + totalStudents + " 名学生";
+
+        if (!classesList.length) {
+          container.innerHTML =
+            '<div class="empty-state">' +
+              '<div class="empty-icon">＋</div>' +
+              '<h2>还没有添加班级</h2>' +
+              '<p>点击右上角「添加班级」，选择年级与班级并上传学生花名册（支持 .xlsx / .xls / .csv）。</p>' +
+              '<button type="button" class="btn-primary" id="empty-add-btn">+ 添加第一个班级</button>' +
+            '</div>';
+          document.getElementById("empty-add-btn").addEventListener("click", openAddModal);
+          return;
+        }
+
+        var html = '<div class="class-grid">';
+        for (var j = 0; j < classesList.length; j++) {
+          var cls = classesList[j];
+          var sts = cls.students || [];
+          var sampleHtml = "";
+          var showN = Math.min(4, sts.length);
+          for (var s = 0; s < showN; s++) {
+            sampleHtml += '<span class="student-chip"><b>' + escapeHtml(sts[s].no) + '</b>' + escapeHtml(sts[s].name) + '</span>';
+          }
+          if (sts.length > showN) {
+            sampleHtml += '<span class="student-chip">+' + (sts.length - showN) + ' 人</span>';
+          }
+          if (!sts.length) {
+            sampleHtml = '<span class="card-subtitle">尚未导入花名册</span>';
+          }
+
+          html +=
+            '<article class="class-card">' +
+              '<div class="class-card-head">' +
+                '<div class="class-card-title-row">' +
+                  '<span class="badge badge-neutral">' + cls.grade + ' 年级</span>' +
+                  '<h2 class="class-card-title">' + escapeHtml(cls.name) + '</h2>' +
+                '</div>' +
+                '<span class="badge badge-teal">' + sts.length + ' 人</span>' +
+              '</div>' +
+              '<div class="class-card-meta">' +
+                '<span>学号范围：' + escapeHtml(formatStudentNoPreview(sts)) + '</span>' +
+              '</div>' +
+              '<div class="class-sample">' + sampleHtml + '</div>' +
+              '<div class="class-card-actions">' +
+                '<button type="button" class="btn-outline btn-sm" data-view-id="' + escapeHtml(cls.id) + '">查看花名册</button>' +
+                '<button type="button" class="btn-primary btn-sm" data-import-id="' + escapeHtml(cls.id) + '">导入花名册</button>' +
+                '<button type="button" class="btn-danger-ghost" data-del-id="' + escapeHtml(cls.id) + '" data-del-name="' + escapeHtml(cls.name) + '">删除</button>' +
+              '</div>' +
+            '</article>';
+        }
+        html += '</div>';
+        container.innerHTML = html;
+
+        var viewBtns = container.querySelectorAll("[data-view-id]");
+        for (var v = 0; v < viewBtns.length; v++) {
+          viewBtns[v].addEventListener("click", function () {
+            openRosterModal(this.getAttribute("data-view-id"), false);
+          });
+        }
+        var impBtns = container.querySelectorAll("[data-import-id]");
+        for (var m = 0; m < impBtns.length; m++) {
+          impBtns[m].addEventListener("click", function () {
+            openRosterModal(this.getAttribute("data-import-id"), true);
+          });
+        }
+        var delBtns = container.querySelectorAll("[data-del-id]");
+        for (var d = 0; d < delBtns.length; d++) {
+          delBtns[d].addEventListener("click", function () {
+            deleteClass(this.getAttribute("data-del-id"), this.getAttribute("data-del-name"));
+          });
+        }
+      }
+
+      function loadClasses() {
+        fetch("/api/classes", { credentials: "same-origin" })
+          .then(function (resp) {
+            if (resp.status === 401) { window.location.href = "/login"; return null; }
+            if (!resp.ok) throw new Error("HTTP " + resp.status);
+            return resp.json();
+          })
+          .then(function (data) {
+            if (!data) return;
+            if (data.username) {
+              document.getElementById("user-name").textContent = data.username;
+              document.getElementById("user-avatar").textContent = data.username.slice(0, 1).toUpperCase();
+            }
+            classesList = data.classes || [];
+            renderClasses();
+          })
+          .catch(function () {
+            document.getElementById("classes-container").innerHTML =
+              '<div class="alert-inline alert-error">班级数据加载失败，请刷新页面重试。</div>';
+          });
+      }
+
+      function openAddModal() {
+        addParsedStudents = [];
+        document.getElementById("add-roster-input").value = "";
+        document.getElementById("add-dropzone-title").textContent = "点击选择或拖入学生花名册文件";
+        document.getElementById("add-preview-box").style.display = "none";
+        document.getElementById("add-preview-tbody").innerHTML = "";
+        setAlert("add-status", "", "");
+        showModal("add-modal");
+      }
+
+      function parseRosterFile(file, onDone, onError) {
+        var fd = new FormData();
+        fd.append("file", file, file.name);
+        fetch("/api/classes/parse-roster", {
+          method: "POST",
+          credentials: "same-origin",
+          body: fd
+        })
+          .then(function (resp) {
+            if (resp.status === 401) { window.location.href = "/login"; return null; }
+            return resp.json();
+          })
+          .then(function (data) {
+            if (!data) return;
+            if (!data.ok) onError(data.error || "花名册解析失败");
+            else onDone(data);
+          })
+          .catch(function () {
+            onError("上传或解析失败，请检查文件格式后重试。");
+          });
+      }
+
+      function handleAddRosterFile(file) {
+        if (!file) return;
+        document.getElementById("add-dropzone-title").textContent = "正在解析：" + file.name;
+        setAlert("add-status", "", "");
+        parseRosterFile(
+          file,
+          function (res) {
+            addParsedStudents = res.students || [];
+            document.getElementById("add-dropzone-title").textContent = "已选择：" + file.name;
+            var msg = "识别成功（" + res.format.toUpperCase() + "）：共 " + res.count + " 名学生";
+            if (res.skipped > 0) msg += "，跳过 " + res.skipped + " 行非学生记录";
+            if (res.warnings && res.warnings.length) msg += "。" + res.warnings.join(" ");
+            setAlert("add-status", res.warnings && res.warnings.length ? "warn" : "ok", msg);
+
+            var tbody = "";
+            for (var i = 0; i < addParsedStudents.length; i++) {
+              tbody +=
+                '<tr><td><span class="id-pill">' + escapeHtml(addParsedStudents[i].no) + '</span></td>' +
+                '<td>' + escapeHtml(addParsedStudents[i].name) + '</td></tr>';
+            }
+            document.getElementById("add-preview-title").textContent = "已识别学生预览（" + addParsedStudents.length + " 人）";
+            document.getElementById("add-preview-tbody").innerHTML = tbody;
+            document.getElementById("add-preview-box").style.display = "block";
+          },
+          function (errMsg) {
+            addParsedStudents = [];
+            document.getElementById("add-dropzone-title").textContent = "点击选择或拖入学生花名册文件";
+            document.getElementById("add-preview-box").style.display = "none";
+            setAlert("add-status", "error", errMsg);
+          }
+        );
+      }
+
+      function bindDropzone(zoneEl, inputEl, onFile) {
+        zoneEl.addEventListener("click", function () { inputEl.click(); });
+        inputEl.addEventListener("change", function () {
+          if (this.files && this.files[0]) onFile(this.files[0]);
+        });
+        zoneEl.addEventListener("dragover", function (e) {
+          e.preventDefault();
+          zoneEl.classList.add("dragover");
+        });
+        zoneEl.addEventListener("dragleave", function () {
+          zoneEl.classList.remove("dragover");
+        });
+        zoneEl.addEventListener("drop", function (e) {
+          e.preventDefault();
+          zoneEl.classList.remove("dragover");
+          if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+            onFile(e.dataTransfer.files[0]);
+          }
+        });
+      }
+
+      bindDropzone(
+        document.getElementById("add-dropzone"),
+        document.getElementById("add-roster-input"),
+        handleAddRosterFile
+      );
+
+      document.getElementById("add-clear-file").addEventListener("click", function () {
+        addParsedStudents = [];
+        document.getElementById("add-roster-input").value = "";
+        document.getElementById("add-dropzone-title").textContent = "点击选择或拖入学生花名册文件";
+        document.getElementById("add-preview-box").style.display = "none";
+        setAlert("add-status", "", "");
+      });
+
+      document.getElementById("add-submit").addEventListener("click", function () {
+        var grade = parseInt(document.getElementById("select-grade").value, 10);
+        var classNo = parseInt(document.getElementById("select-class-no").value, 10);
+        var btn = this;
+        btn.disabled = true;
+        setAlert("add-status", "", "");
+
+        fetch("/api/classes", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ grade: grade, class_no: classNo, students: addParsedStudents })
+        })
+          .then(function (resp) {
+            if (resp.status === 401) { window.location.href = "/login"; return null; }
+            return resp.json().then(function (d) { return { ok: resp.ok, data: d }; });
+          })
+          .then(function (res) {
+            btn.disabled = false;
+            if (!res) return;
+            if (!res.ok || !res.data.ok) {
+              setAlert("add-status", "error", (res.data && res.data.error) || "添加班级失败");
+              return;
+            }
+            hideModal("add-modal");
+            loadClasses();
+          })
+          .catch(function () {
+            btn.disabled = false;
+            setAlert("add-status", "error", "网络错误，请重试。");
+          });
+      });
+
+      function findClassById(id) {
+        for (var i = 0; i < classesList.length; i++) {
+          if (classesList[i].id === id) return classesList[i];
+        }
+        return null;
+      }
+
+      function openRosterModal(classId, triggerUpload) {
+        currentRosterClass = findClassById(classId);
+        if (!currentRosterClass) return;
+        document.getElementById("roster-modal-title").textContent = currentRosterClass.name + " · 学生花名册";
+        document.getElementById("roster-search").value = "";
+        document.getElementById("quick-no").value = "";
+        document.getElementById("quick-name").value = "";
+        setAlert("roster-status", "", "");
+        renderRosterRows();
+        showModal("roster-modal");
+        if (triggerUpload) {
+          document.getElementById("reimport-input").value = "";
+          document.getElementById("reimport-input").click();
+        }
+      }
+
+      function renderRosterRows() {
+        if (!currentRosterClass) return;
+        var q = (document.getElementById("roster-search").value || "").trim().toLowerCase();
+        var sts = currentRosterClass.students || [];
+        document.getElementById("roster-count-badge").textContent = sts.length + " 人";
+
+        var html = "";
+        var shown = 0;
+        for (var i = 0; i < sts.length; i++) {
+          var st = sts[i];
+          if (q && st.no.toLowerCase().indexOf(q) < 0 && st.name.toLowerCase().indexOf(q) < 0) continue;
+          shown++;
+          html +=
+            '<tr>' +
+              '<td><span class="id-pill">' + escapeHtml(st.no) + '</span></td>' +
+              '<td>' + escapeHtml(st.name) + '</td>' +
+              '<td><button type="button" class="link-action" data-rm-no="' + escapeHtml(st.no) + '">移除</button></td>' +
+            '</tr>';
+        }
+        if (!shown) {
+          html = '<tr><td colspan="3" style="color:var(--ink-muted); text-align:center; padding:24px;">' +
+                 (sts.length ? "没有匹配的学生" : "当前花名册为空，可上传文件或手动添加") +
+                 '</td></tr>';
+        }
+        var tbody = document.getElementById("roster-tbody");
+        tbody.innerHTML = html;
+
+        var rmBtns = tbody.querySelectorAll("[data-rm-no]");
+        for (var r = 0; r < rmBtns.length; r++) {
+          rmBtns[r].addEventListener("click", function () {
+            var no = this.getAttribute("data-rm-no");
+            var next = [];
+            for (var k = 0; k < sts.length; k++) {
+              if (sts[k].no !== no) next.push(sts[k]);
+            }
+            saveRosterUpdate(currentRosterClass.id, "replace", next, "已移除学号 " + no);
+          });
+        }
+      }
+
+      function saveRosterUpdate(classId, mode, students, successMsg) {
+        fetch("/api/classes/roster", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: classId, mode: mode, students: students })
+        })
+          .then(function (resp) {
+            if (resp.status === 401) { window.location.href = "/login"; return null; }
+            return resp.json().then(function (d) { return { ok: resp.ok, data: d }; });
+          })
+          .then(function (res) {
+            if (!res) return;
+            if (!res.ok || !res.data.ok) {
+              setAlert("roster-status", "error", (res.data && res.data.error) || "保存花名册失败");
+              return;
+            }
+            var updated = res.data.class_item;
+            currentRosterClass = updated;
+            for (var i = 0; i < classesList.length; i++) {
+              if (classesList[i].id === updated.id) {
+                classesList[i] = updated;
+                break;
+              }
+            }
+            renderRosterRows();
+            renderClasses();
+            setAlert("roster-status", "ok", successMsg || "花名册已更新");
+          })
+          .catch(function () {
+            setAlert("roster-status", "error", "网络错误，请重试。");
+          });
+      }
+
+      document.getElementById("roster-search").addEventListener("input", renderRosterRows);
+
+      document.getElementById("quick-add-btn").addEventListener("click", function () {
+        if (!currentRosterClass) return;
+        var rawNo = (document.getElementById("quick-no").value || "").trim();
+        var rawName = (document.getElementById("quick-name").value || "").trim();
+        if (!/^\d{1,3}$/.test(rawNo) || parseInt(rawNo, 10) <= 0) {
+          setAlert("roster-status", "error", "请输入有效的 1-3 位数字学号（如 001 或 1）。");
+          return;
+        }
+        if (!rawName) {
+          setAlert("roster-status", "error", "请输入学生姓名。");
+          return;
+        }
+        var paddedNo = ("000" + parseInt(rawNo, 10)).slice(-3);
+        document.getElementById("quick-no").value = "";
+        document.getElementById("quick-name").value = "";
+        saveRosterUpdate(
+          currentRosterClass.id,
+          "merge",
+          [{ no: paddedNo, name: rawName }],
+          "已保存学生：" + paddedNo + " " + rawName
+        );
+      });
+
+      document.getElementById("reimport-btn").addEventListener("click", function () {
+        document.getElementById("reimport-input").value = "";
+        document.getElementById("reimport-input").click();
+      });
+
+      document.getElementById("reimport-input").addEventListener("change", function () {
+        if (!currentRosterClass || !this.files || !this.files[0]) return;
+        var file = this.files[0];
+        var modeEl = document.querySelector('input[name="import-mode"]:checked');
+        var mode = modeEl ? modeEl.value : "replace";
+        setAlert("roster-status", "", "");
+        parseRosterFile(
+          file,
+          function (res) {
+            var msg = "导入成功（" + res.format.toUpperCase() + "，识别 " + res.count + " 人）";
+            if (res.warnings && res.warnings.length) msg += "。" + res.warnings.join(" ");
+            saveRosterUpdate(currentRosterClass.id, mode, res.students || [], msg);
+          },
+          function (errMsg) {
+            setAlert("roster-status", "error", errMsg);
+          }
+        );
+      });
+
+      function deleteClass(id, name) {
+        if (!window.confirm("确定删除班级「" + name + "」及其花名册吗？")) return;
+        fetch("/api/classes/delete", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: id })
+        })
+          .then(function (resp) {
+            if (resp.status === 401) { window.location.href = "/login"; return null; }
+            return resp.json();
+          })
+          .then(function (data) {
+            if (data && data.ok) loadClasses();
+          });
+      }
+
+      document.getElementById("btn-open-add").addEventListener("click", openAddModal);
+      document.getElementById("add-modal-close").addEventListener("click", function () { hideModal("add-modal"); });
+      document.getElementById("add-cancel").addEventListener("click", function () { hideModal("add-modal"); });
+      document.getElementById("roster-modal-close").addEventListener("click", function () { hideModal("roster-modal"); });
+      document.getElementById("roster-close-btn").addEventListener("click", function () { hideModal("roster-modal"); });
+
+      document.getElementById("add-modal").addEventListener("click", function (e) {
+        if (e.target === this) hideModal("add-modal");
+      });
+      document.getElementById("roster-modal").addEventListener("click", function (e) {
+        if (e.target === this) hideModal("roster-modal");
+      });
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") {
+          hideModal("add-modal");
+          hideModal("roster-modal");
+        }
+      });
+
+      loadClasses();
+    })();
+  </script>
+</body>
+</html>

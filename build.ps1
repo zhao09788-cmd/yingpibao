@@ -6,7 +6,7 @@ try {
     if (-not (Test-Path $csc)) {
         throw "csc.exe not found at $csc"
     }
-    & $csc /nologo /optimize+ /utf8output /r:System.Web.Extensions.dll /win32icon:assets\icons\yingpibao.ico /out:YingPiBao.exe src\Program.cs
+    & $csc /nologo /optimize+ /utf8output /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Xml.dll /r:System.Xml.Linq.dll /win32icon:assets\icons\yingpibao.ico /out:YingPiBao.exe src\Program.cs src\RosterParser.cs
     if ($LASTEXITCODE -ne 0) {
         throw "Compilation failed with exit code $LASTEXITCODE"
     }
