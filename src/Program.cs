@@ -57,6 +57,7 @@ namespace YingPiBao
         private static string _authConfigPath;
         private static string _usersPath;
         private static string _sessionsPath;
+        private static string _dashboardPath;
         private static AuthConfig _authConfig;
 
         private static void Main(string[] args)
@@ -70,6 +71,7 @@ namespace YingPiBao
             _authConfigPath = Path.Combine(_dataDir, "auth_config.json");
             _usersPath = Path.Combine(_dataDir, "users.json");
             _sessionsPath = Path.Combine(_dataDir, "sessions.json");
+            _dashboardPath = Path.Combine(_dataDir, "dashboard.json");
 
             Directory.CreateDirectory(_dataDir);
             Directory.CreateDirectory(_secretsDir);
@@ -77,6 +79,7 @@ namespace YingPiBao
             EnsureSecretsAndConfig();
             EnsureJsonArrayFile(_usersPath);
             EnsureJsonArrayFile(_sessionsPath);
+            EnsureDashboardData();
 
             var listener = new HttpListener();
             listener.Prefixes.Add("http://localhost:8666/");
@@ -155,6 +158,213 @@ namespace YingPiBao
                 {
                     WriteAllTextAtomic(path, "[]");
                 }
+            }
+        }
+
+        private static void EnsureDashboardData()
+        {
+            lock (DataLock)
+            {
+                if (File.Exists(_dashboardPath))
+                {
+                    return;
+                }
+
+                string seedJson = @"{
+  ""teacher_name"": ""老师"",
+  ""classes"": [
+    { ""id"": ""c1"", ""name"": ""六(1)班"", ""short"": ""一班"", ""count"": 40 },
+    { ""id"": ""c2"", ""name"": ""六(2)班"", ""short"": ""二班"", ""count"": 40 },
+    { ""id"": ""c3"", ""name"": ""六(3)班"", ""short"": ""三班"", ""count"": 40 }
+  ],
+  ""pending_papers"": [
+    {
+      ""id"": ""p1"",
+      ""title"": ""Unit 4 随堂小测"",
+      ""class_name"": ""六(2)班"",
+      ""type"": ""小测"",
+      ""date"": ""2026-12-18"",
+      ""graded"": 15,
+      ""total"": 40,
+      ""note"": ""客观选择题已预留自动识别接口，剩余主观拼写与阅读题待复核。""
+    },
+    {
+      ""id"": ""p2"",
+      ""title"": ""Unit 4 随堂小测"",
+      ""class_name"": ""六(3)班"",
+      ""type"": ""小测"",
+      ""date"": ""2026-12-18"",
+      ""graded"": 10,
+      ""total"": 40,
+      ""note"": ""二班批改完成后可直接沿用同一评分细则批量处理三班试卷。""
+    },
+    {
+      ""id"": ""p3"",
+      ""title"": ""期中错题补测卷"",
+      ""class_name"": ""六(1)班"",
+      ""type"": ""补测"",
+      ""date"": ""2026-12-16"",
+      ""graded"": 25,
+      ""total"": 40,
+      ""note"": ""重点核对动词过去式不规则变化及短文填空拼写准确性。""
+    }
+  ],
+  ""recent_work"": [
+    {
+      ""id"": ""w1"",
+      ""status"": ""done"",
+      ""title"": ""完成六(1)班 Unit 4 随堂小测批改"",
+      ""meta"": ""六(1)班 · 40份 · 平均 86.4分"",
+      ""time"": ""2小时前""
+    },
+    {
+      ""id"": ""w2"",
+      ""status"": ""export"",
+      ""title"": ""生成 12月第一次月考 班级对比分析"",
+      ""meta"": ""全部班级 · 120人"",
+      ""time"": ""昨天 17:40""
+    },
+    {
+      ""id"": ""w3"",
+      ""status"": ""done"",
+      ""title"": ""整理 Unit 4 听力与阅读重点词句试卷"",
+      ""meta"": ""六年级英语 · 组卷草稿"",
+      ""time"": ""12月17日""
+    },
+    {
+      ""id"": ""w4"",
+      ""status"": ""pending"",
+      ""title"": ""回收六(2)班与六(3)班随堂小测答题卡"",
+      ""meta"": ""待批 55份"",
+      ""time"": ""12月16日""
+    }
+  ],
+  ""recent_exams"": [
+    {
+      ""id"": ""e1"",
+      ""title"": ""Unit 4 随堂小测"",
+      ""type"": ""小测"",
+      ""date"": ""2026-12-18"",
+      ""status"": ""批改中"",
+      ""avg"": 85.6,
+      ""pass_rate"": 95.0,
+      ""excellent_rate"": 47.5,
+      ""classes"": [
+        { ""class_name"": ""六(1)班"", ""graded"": 40, ""total"": 40, ""avg"": 86.4, ""pass_rate"": 95.0, ""excellent_rate"": 50.0 },
+        { ""class_name"": ""六(2)班"", ""graded"": 15, ""total"": 40, ""avg"": 84.8, ""pass_rate"": 95.0, ""excellent_rate"": 45.0 },
+        { ""class_name"": ""六(3)班"", ""graded"": 10, ""total"": 40, ""avg"": 85.5, ""pass_rate"": 95.0, ""excellent_rate"": 47.5 }
+      ]
+    },
+    {
+      ""id"": ""e2"",
+      ""title"": ""12月第一次月考"",
+      ""type"": ""月考"",
+      ""date"": ""2026-12-08"",
+      ""status"": ""已完成"",
+      ""avg"": 86.9,
+      ""pass_rate"": 95.8,
+      ""excellent_rate"": 50.0,
+      ""classes"": [
+        { ""class_name"": ""六(1)班"", ""graded"": 40, ""total"": 40, ""avg"": 87.8, ""pass_rate"": 97.5, ""excellent_rate"": 52.5 },
+        { ""class_name"": ""六(2)班"", ""graded"": 40, ""total"": 40, ""avg"": 85.9, ""pass_rate"": 95.0, ""excellent_rate"": 47.5 },
+        { ""class_name"": ""六(3)班"", ""graded"": 40, ""total"": 40, ""avg"": 87.0, ""pass_rate"": 95.0, ""excellent_rate"": 50.0 }
+      ]
+    },
+    {
+      ""id"": ""e3"",
+      ""title"": ""六年级上册期中测试"",
+      ""type"": ""期中"",
+      ""date"": ""2026-11-18"",
+      ""status"": ""已完成"",
+      ""avg"": 84.8,
+      ""pass_rate"": 94.2,
+      ""excellent_rate"": 45.0,
+      ""classes"": [
+        { ""class_name"": ""六(1)班"", ""graded"": 40, ""total"": 40, ""avg"": 85.6, ""pass_rate"": 95.0, ""excellent_rate"": 47.5 },
+        { ""class_name"": ""六(2)班"", ""graded"": 40, ""total"": 40, ""avg"": 83.7, ""pass_rate"": 92.5, ""excellent_rate"": 40.0 },
+        { ""class_name"": ""六(3)班"", ""graded"": 40, ""total"": 40, ""avg"": 85.1, ""pass_rate"": 95.0, ""excellent_rate"": 47.5 }
+      ]
+    },
+    {
+      ""id"": ""e4"",
+      ""title"": ""Unit 2 单元小测"",
+      ""type"": ""小测"",
+      ""date"": ""2026-10-26"",
+      ""status"": ""已完成"",
+      ""avg"": 82.6,
+      ""pass_rate"": 92.5,
+      ""excellent_rate"": 40.0,
+      ""classes"": [
+        { ""class_name"": ""六(1)班"", ""graded"": 40, ""total"": 40, ""avg"": 83.4, ""pass_rate"": 95.0, ""excellent_rate"": 42.5 },
+        { ""class_name"": ""六(2)班"", ""graded"": 40, ""total"": 40, ""avg"": 81.8, ""pass_rate"": 90.0, ""excellent_rate"": 37.5 },
+        { ""class_name"": ""六(3)班"", ""graded"": 40, ""total"": 40, ""avg"": 82.6, ""pass_rate"": 92.5, ""excellent_rate"": 40.0 }
+      ]
+    }
+  ],
+  ""analytics"": {
+    ""all"": {
+      ""label"": ""全部班级"",
+      ""avg"": 86.2,
+      ""excellent_rate"": 50.0,
+      ""pass_rate"": 95.0,
+      ""trend_labels"": [""Unit 2"", ""期中测试"", ""12月月考"", ""Unit 4""],
+      ""trend_values"": [82.6, 84.8, 86.9, 85.6],
+      ""distribution"": [
+        { ""label"": ""90-100 优秀"", ""pct"": 50, ""count"": 60, ""color"": ""#1E7B6D"" },
+        { ""label"": ""80-89 良好"", ""pct"": 30, ""count"": 36, ""color"": ""#5CA397"" },
+        { ""label"": ""60-79 及格"", ""pct"": 15, ""count"": 18, ""color"": ""#D9A441"" },
+        { ""label"": ""60以下 待提升"", ""pct"": 5, ""count"": 6, ""color"": ""#D95845"" }
+      ],
+      ""focus_note"": ""薄弱点提醒：一般过去时不规则动词拼写、阅读细节推断题失分较集中，建议下节课集中讲评。""
+    },
+    ""c1"": {
+      ""label"": ""六(1)班"",
+      ""avg"": 87.2,
+      ""excellent_rate"": 50.0,
+      ""pass_rate"": 95.0,
+      ""trend_labels"": [""Unit 2"", ""期中测试"", ""12月月考"", ""Unit 4""],
+      ""trend_values"": [83.4, 85.6, 87.8, 86.4],
+      ""distribution"": [
+        { ""label"": ""90-100 优秀"", ""pct"": 50, ""count"": 20, ""color"": ""#1E7B6D"" },
+        { ""label"": ""80-89 良好"", ""pct"": 30, ""count"": 12, ""color"": ""#5CA397"" },
+        { ""label"": ""60-79 及格"", ""pct"": 15, ""count"": 6, ""color"": ""#D9A441"" },
+        { ""label"": ""60以下 待提升"", ""pct"": 5, ""count"": 2, ""color"": ""#D95845"" }
+      ],
+      ""focus_note"": ""一班整体领先，书写规范性较好，可重点加强小作文句式多样性。""
+    },
+    ""c2"": {
+      ""label"": ""六(2)班"",
+      ""avg"": 85.1,
+      ""excellent_rate"": 50.0,
+      ""pass_rate"": 95.0,
+      ""trend_labels"": [""Unit 2"", ""期中测试"", ""12月月考"", ""Unit 4""],
+      ""trend_values"": [81.8, 83.7, 85.9, 84.8],
+      ""distribution"": [
+        { ""label"": ""90-100 优秀"", ""pct"": 50, ""count"": 20, ""color"": ""#1E7B6D"" },
+        { ""label"": ""80-89 良好"", ""pct"": 30, ""count"": 12, ""color"": ""#5CA397"" },
+        { ""label"": ""60-79 及格"", ""pct"": 15, ""count"": 6, ""color"": ""#D9A441"" },
+        { ""label"": ""60以下 待提升"", ""pct"": 5, ""count"": 2, ""color"": ""#D95845"" }
+      ],
+      ""focus_note"": ""二班进步明显，但听力填词拼写失分略高，建议加强高频词汇听写巩固。""
+    },
+    ""c3"": {
+      ""label"": ""六(3)班"",
+      ""avg"": 86.3,
+      ""excellent_rate"": 50.0,
+      ""pass_rate"": 95.0,
+      ""trend_labels"": [""Unit 2"", ""期中测试"", ""12月月考"", ""Unit 4""],
+      ""trend_values"": [82.6, 85.1, 87.0, 85.5],
+      ""distribution"": [
+        { ""label"": ""90-100 优秀"", ""pct"": 50, ""count"": 20, ""color"": ""#1E7B6D"" },
+        { ""label"": ""80-89 良好"", ""pct"": 30, ""count"": 12, ""color"": ""#5CA397"" },
+        { ""label"": ""60-79 及格"", ""pct"": 15, ""count"": 6, ""color"": ""#D9A441"" },
+        { ""label"": ""60以下 待提升"", ""pct"": 5, ""count"": 2, ""color"": ""#D95845"" }
+      ],
+      ""focus_note"": ""三班中坚分数段稳定，重点关注基础薄弱同学的单词过关与补测。""
+    }
+  }
+}";
+                WriteAllTextAtomic(_dashboardPath, seedJson);
             }
         }
 
@@ -372,9 +582,21 @@ namespace YingPiBao
                 {
                     ServeStaticFile(response, Path.Combine(_webDir, "icon.png"), "image/png");
                 }
+                else if (method == "GET" && path == "/static/style.css")
+                {
+                    ServeStaticFile(response, Path.Combine(_webDir, "style.css"), "text/css; charset=utf-8");
+                }
                 else if (method == "GET" && path == "/")
                 {
                     HandleHomeGet(request, response);
+                }
+                else if (method == "GET" && path == "/api/dashboard")
+                {
+                    HandleDashboardApiGet(request, response);
+                }
+                else if (method == "GET" && (path == "/classes" || path == "/exams" || path == "/paper" || path == "/analytics" || path == "/settings"))
+                {
+                    HandleSubpageGet(request, response, path);
                 }
                 else if (method == "GET" && path == "/login")
                 {
@@ -440,17 +662,88 @@ namespace YingPiBao
                 return;
             }
 
-            string body =
-                "<h1>英批宝</h1>" +
-                "<div class=\"box\">" +
-                "<p>当前用户：" + HtmlEncode(username) + "</p>" +
-                "<p>自动改卷功能待开发。</p>" +
-                "<form method=\"post\" action=\"/logout\">" +
-                "<button type=\"submit\" class=\"link-btn\">退出登录</button>" +
-                "</form>" +
-                "</div>";
+            string homePath = Path.Combine(_webDir, "home.html");
+            if (!File.Exists(homePath))
+            {
+                SendText(response, 500, "Home page missing");
+                return;
+            }
 
-            SendHtml(response, 200, RenderPage("英批宝", body));
+            string html = File.ReadAllText(homePath, Utf8NoBom);
+            response.Headers.Add("Cache-Control", "no-store");
+            SendHtml(response, 200, html);
+        }
+
+        private static void HandleDashboardApiGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"error\":\"unauthorized\"}");
+                return;
+            }
+
+            string rawJson;
+            lock (DataLock)
+            {
+                EnsureDashboardData();
+                rawJson = File.ReadAllText(_dashboardPath, Utf8NoBom);
+            }
+
+            var payload = Json.Deserialize<Dictionary<string, object>>(rawJson) ?? new Dictionary<string, object>();
+            payload["username"] = username;
+            SendJson(response, 200, Json.Serialize(payload));
+        }
+
+        private static void HandleSubpageGet(HttpListenerRequest request, HttpListenerResponse response, string path)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                Redirect(response, 302, "/login");
+                return;
+            }
+
+            string title = "模块";
+            if (path == "/classes") title = "班级";
+            else if (path == "/exams") title = "测验";
+            else if (path == "/paper") title = "组卷";
+            else if (path == "/analytics") title = "学情";
+            else if (path == "/settings") title = "设置";
+
+            string avatarChar = string.IsNullOrEmpty(username) ? "师" : username.Substring(0, 1).ToUpperInvariant();
+            string html =
+                "<!DOCTYPE html><html lang=\"zh-CN\"><head>" +
+                "<meta charset=\"utf-8\" />" +
+                "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />" +
+                "<title>英批宝 - " + HtmlEncode(title) + "</title>" +
+                "<link rel=\"icon\" href=\"/favicon.ico\" />" +
+                "<link rel=\"icon\" type=\"image/png\" href=\"/icon.png\" />" +
+                "<link rel=\"stylesheet\" href=\"/static/style.css\" />" +
+                "</head><body>" +
+                "<header class=\"topbar\"><div class=\"topbar-inner\">" +
+                "<a class=\"brand\" href=\"/\"><img src=\"/icon.png\" alt=\"英批宝图标\" /><span class=\"brand-name\">英批宝</span></a>" +
+                "<nav class=\"nav-pills\" aria-label=\"主导航\">" +
+                "<a class=\"nav-pill" + (path == "/" ? " active" : "") + "\" href=\"/\">首页</a>" +
+                "<a class=\"nav-pill" + (path == "/classes" ? " active" : "") + "\" href=\"/classes\">班级</a>" +
+                "<a class=\"nav-pill" + (path == "/exams" ? " active" : "") + "\" href=\"/exams\">测验</a>" +
+                "<a class=\"nav-pill" + (path == "/paper" ? " active" : "") + "\" href=\"/paper\">组卷</a>" +
+                "<a class=\"nav-pill" + (path == "/analytics" ? " active" : "") + "\" href=\"/analytics\">学情</a>" +
+                "<a class=\"nav-pill" + (path == "/settings" ? " active" : "") + "\" href=\"/settings\">设置</a>" +
+                "</nav>" +
+                "<div class=\"user-bar\">" +
+                "<div class=\"user-chip\"><span class=\"user-avatar\">" + HtmlEncode(avatarChar) + "</span><span>" + HtmlEncode(username) + "</span></div>" +
+                "<form method=\"post\" action=\"/logout\" style=\"margin:0;\"><button type=\"submit\" class=\"logout-btn\">退出登录</button></form>" +
+                "</div></div></header>" +
+                "<main class=\"page\"><section class=\"card placeholder-card\">" +
+                "<span class=\"badge badge-teal\">即将上线</span>" +
+                "<h2>" + HtmlEncode(title) + "</h2>" +
+                "<p>" + HtmlEncode(title) + " 模块开发中，当前可先在首页查看总览。</p>" +
+                "<a class=\"btn-primary\" href=\"/\">返回首页</a>" +
+                "</section></main></body></html>";
+
+            response.Headers.Add("Cache-Control", "no-store");
+            SendHtml(response, 200, html);
         }
 
         private static void HandleLoginGet(HttpListenerRequest request, HttpListenerResponse response)
@@ -952,6 +1245,16 @@ namespace YingPiBao
             byte[] data = Utf8NoBom.GetBytes(html);
             response.StatusCode = statusCode;
             response.ContentType = "text/html; charset=utf-8";
+            response.ContentLength64 = data.Length;
+            response.OutputStream.Write(data, 0, data.Length);
+        }
+
+        private static void SendJson(HttpListenerResponse response, int statusCode, string json)
+        {
+            byte[] data = Utf8NoBom.GetBytes(json);
+            response.StatusCode = statusCode;
+            response.ContentType = "application/json; charset=utf-8";
+            response.Headers.Add("Cache-Control", "no-store");
             response.ContentLength64 = data.Length;
             response.OutputStream.Write(data, 0, data.Length);
         }

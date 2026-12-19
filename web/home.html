@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>英批宝 - 首页</title>
+  <link rel="icon" href="/favicon.ico" />
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">
+        <img src="/icon.png" alt="英批宝图标" />
+        <span class="brand-name">英批宝</span>
+      </a>
+
+      <nav class="nav-pills" aria-label="主导航">
+        <a class="nav-pill active" href="/">首页</a>
+        <a class="nav-pill" href="/classes">班级</a>
+        <a class="nav-pill" href="/exams">测验</a>
+        <a class="nav-pill" href="/paper">组卷</a>
+        <a class="nav-pill" href="/analytics">学情</a>
+        <a class="nav-pill" href="/settings">设置</a>
+      </nav>
+
+      <div class="user-bar">
+        <div class="user-chip">
+          <span class="user-avatar" id="user-avatar">师</span>
+          <span id="user-name">老师</span>
+        </div>
+        <form method="post" action="/logout" style="margin:0;">
+          <button type="submit" class="logout-btn">退出登录</button>
+        </form>
+      </div>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="hero">
+      <div>
+        <h1 class="hero-title" id="greeting-text">老师，你好</h1>
+        <div class="hero-meta">
+          <span id="today-date"></span>
+          <span class="class-summary-pill" id="class-summary">六年级英语</span>
+        </div>
+      </div>
+      <span class="demo-hint">当前展示本地示例数据，批改功能接入后自动同步</span>
+    </section>
+
+    <section class="dashboard-grid">
+      <!-- 1. 待批改试卷 -->
+      <article class="card span-7">
+        <div class="card-head">
+          <div class="card-title-group">
+            <h2 class="card-title">待批改试卷</h2>
+            <span class="card-subtitle">优先处理进行中的任务</span>
+          </div>
+          <span class="badge badge-coral" id="pending-total-badge">计算中...</span>
+        </div>
+        <div class="pending-list" id="pending-list">
+          <div class="loading-text">正在加载待批改试卷...</div>
+        </div>
+      </article>
+
+      <!-- 2. 最近工作 -->
+      <article class="card span-5">
+        <div class="card-head">
+          <div class="card-title-group">
+            <h2 class="card-title">最近工作</h2>
+            <span class="card-subtitle">近期动态</span>
+          </div>
+          <span class="badge badge-neutral" id="work-count-badge">近期</span>
+        </div>
+        <div class="timeline" id="recent-work-list">
+          <div class="loading-text">正在加载最近工作...</div>
+        </div>
+      </article>
+
+      <!-- 3. 测验（最近4次） -->
+      <article class="card span-6">
+        <div class="card-head">
+          <div class="card-title-group">
+            <h2 class="card-title">测验</h2>
+            <span class="card-subtitle">最近 4 次测验</span>
+          </div>
+          <a class="badge badge-teal" href="/exams">全部测验 →</a>
+        </div>
+        <div class="exam-list" id="recent-exams-list">
+          <div class="loading-text">正在加载测验记录...</div>
+        </div>
+      </article>
+
+      <!-- 4. 学情（学生成绩情况） -->
+      <article class="card span-6">
+        <div class="card-head">
+          <div class="card-title-group">
+            <h2 class="card-title">学情</h2>
+            <span class="card-subtitle">学生成绩情况</span>
+          </div>
+          <div class="seg-tabs" id="class-tabs" role="tablist" aria-label="班级筛选">
+            <button type="button" class="seg-tab active" data-key="all">全部</button>
+            <button type="button" class="seg-tab" data-key="c1">一班</button>
+            <button type="button" class="seg-tab" data-key="c2">二班</button>
+            <button type="button" class="seg-tab" data-key="c3">三班</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-tile">
+            <div class="kpi-label">平均分</div>
+            <div class="kpi-value" id="kpi-avg">--</div>
+          </div>
+          <div class="kpi-tile">
+            <div class="kpi-label">优秀率 (≥90)</div>
+            <div class="kpi-value" id="kpi-exc">--<span class="kpi-unit">%</span></div>
+          </div>
+          <div class="kpi-tile">
+            <div class="kpi-label">及格率 (≥60)</div>
+            <div class="kpi-value" id="kpi-pass">--<span class="kpi-unit">%</span></div>
+          </div>
+        </div>
+
+        <div class="chart-box">
+          <div class="chart-caption">
+            <span>近 4 次测验平均分趋势</span>
+            <span id="analytics-class-label" style="color: var(--ink-muted); font-weight: 500;">全部班级</span>
+          </div>
+          <svg class="chart-svg" id="trend-chart" viewBox="0 0 480 145" preserveAspectRatio="xMidYMid meet"></svg>
+        </div>
+
+        <div class="dist-section">
+          <div class="dist-title">分数段分布</div>
+          <div class="dist-bar" id="dist-bar"></div>
+          <div class="dist-legend" id="dist-legend"></div>
+        </div>
+
+        <div class="focus-note" id="focus-note">正在加载学情分析...</div>
+      </article>
+    </section>
+  </main>
+
+  <div class="modal-backdrop hidden" id="detail-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-panel">
+      <div class="modal-head">
+        <h3 class="modal-title" id="modal-title">详情</h3>
+        <button type="button" class="modal-close" id="modal-close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-foot">
+        <button type="button" class="btn-outline" id="modal-ok">知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var dashboardData = null;
+
+      function updateGreeting(teacherName) {
+        var now = new Date();
+        var h = now.getHours();
+        var period = "晚上好";
+        if (h >= 5 && h < 11) period = "早上好";
+        else if (h >= 11 && h < 14) period = "中午好";
+        else if (h >= 14 && h < 18) period = "下午好";
+        var name = teacherName || "老师";
+        document.getElementById("greeting-text").textContent = name + "，" + period;
+
+        var weekdays = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+        var dateText = now.getFullYear() + "年" + (now.getMonth() + 1) + "月" + now.getDate() + "日 " + weekdays[now.getDay()];
+        document.getElementById("today-date").textContent = dateText;
+      }
+
+      function escapeHtml(str) {
+        return String(str == null ? "" : str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function openModal(title, html) {
+        document.getElementById("modal-title").textContent = title;
+        document.getElementById("modal-body").innerHTML = html;
+        document.getElementById("detail-modal").classList.remove("hidden");
+      }
+
+      function closeModal() {
+        document.getElementById("detail-modal").classList.add("hidden");
+      }
+
+      document.getElementById("modal-close").addEventListener("click", closeModal);
+      document.getElementById("modal-ok").addEventListener("click", closeModal);
+      document.getElementById("detail-modal").addEventListener("click", function (e) {
+        if (e.target === this) closeModal();
+      });
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") closeModal();
+      });
+
+      function renderPending(items) {
+        var container = document.getElementById("pending-list");
+        var totalRemaining = 0;
+        var html = "";
+        for (var i = 0; i < items.length; i++) {
+          var it = items[i];
+          var rem = Math.max(0, it.total - it.graded);
+          totalRemaining += rem;
+          var pct = it.total > 0 ? Math.round((it.graded / it.total) * 100) : 0;
+          html +=
+            '<div class="pending-item">' +
+              '<div class="pending-main">' +
+                '<div class="pending-top">' +
+                  '<span class="badge badge-teal">' + escapeHtml(it.class_name) + '</span>' +
+                  '<span class="pending-title">' + escapeHtml(it.title) + '</span>' +
+                  '<span class="badge badge-neutral">' + escapeHtml(it.type) + '</span>' +
+                  '<span class="pending-date">' + escapeHtml(it.date) + '</span>' +
+                '</div>' +
+                '<div class="progress-row">' +
+                  '<div class="progress-track"><div class="progress-fill" style="width:' + pct + '%;"></div></div>' +
+                  '<span class="progress-text">已批 ' + it.graded + '/' + it.total + ' · 剩 ' + rem + ' 份</span>' +
+                '</div>' +
+              '</div>' +
+              '<button type="button" class="btn-primary" data-pending-idx="' + i + '">去批改</button>' +
+            '</div>';
+        }
+        if (!items.length) {
+          html = '<div class="loading-text">太棒了，当前没有待批改试卷。</div>';
+        }
+        container.innerHTML = html;
+        document.getElementById("pending-total-badge").textContent = "待批 " + totalRemaining + " 份";
+
+        var buttons = container.querySelectorAll("[data-pending-idx]");
+        for (var j = 0; j < buttons.length; j++) {
+          buttons[j].addEventListener("click", function () {
+            var idx = parseInt(this.getAttribute("data-pending-idx"), 10);
+            var item = items[idx];
+            var rem = Math.max(0, item.total - item.graded);
+            openModal(
+              item.class_name + " · " + item.title,
+              "<p style='margin:0 0 10px 0;'>类型：" + escapeHtml(item.type) + "　日期：" + escapeHtml(item.date) + "</p>" +
+              "<p style='margin:0 0 10px 0;'>当前进度：已批 <strong>" + item.graded + "</strong> / " + item.total + " 份（待批 <strong>" + rem + "</strong> 份）</p>" +
+              "<div class='focus-note'>" + escapeHtml(item.note || "自动批改工作台开发中，下一步接入试卷上传与智能阅卷。") + "</div>"
+            );
+          });
+        }
+      }
+
+      function renderRecentWork(items) {
+        var container = document.getElementById("recent-work-list");
+        var html = "";
+        for (var i = 0; i < items.length; i++) {
+          var it = items[i];
+          var dotCls = "dot-done";
+          if (it.status === "pending") dotCls = "dot-pending";
+          else if (it.status === "export") dotCls = "dot-export";
+          html +=
+            '<div class="timeline-item">' +
+              '<span class="timeline-dot ' + dotCls + '"></span>' +
+              '<div class="timeline-body">' +
+                '<div class="timeline-title">' + escapeHtml(it.title) + '</div>' +
+                '<div class="timeline-sub">' +
+                  '<span>' + escapeHtml(it.meta) + '</span>' +
+                  '<span>' + escapeHtml(it.time) + '</span>' +
+                '</div>' +
+              '</div>' +
+            '</div>';
+        }
+        container.innerHTML = html;
+        document.getElementById("work-count-badge").textContent = "近 " + items.length + " 条";
+      }
+
+      function renderRecentExams(items) {
+        var container = document.getElementById("recent-exams-list");
+        var shown = items.slice(0, 4);
+        var html = "";
+        for (var i = 0; i < shown.length; i++) {
+          var ex = shown[i];
+          var statusCls = ex.status === "已完成" ? "badge-teal" : "badge-amber";
+          html +=
+            '<button type="button" class="exam-row" data-exam-idx="' + i + '">' +
+              '<div class="exam-info">' +
+                '<div class="exam-title-line">' +
+                  '<span class="badge badge-neutral">' + escapeHtml(ex.type) + '</span>' +
+                  '<span class="exam-title">' + escapeHtml(ex.title) + '</span>' +
+                  '<span class="badge ' + statusCls + '">' + escapeHtml(ex.status) + '</span>' +
+                '</div>' +
+                '<div class="exam-meta">' +
+                  '<span>' + escapeHtml(ex.date) + '</span>' +
+                  '<span>及格率 ' + Number(ex.pass_rate).toFixed(1) + '%</span>' +
+                  '<span>优秀率 ' + Number(ex.excellent_rate).toFixed(1) + '%</span>' +
+                '</div>' +
+              '</div>' +
+              '<div class="exam-metrics">' +
+                '<div class="exam-score">' +
+                  '<div class="exam-score-val">' + Number(ex.avg).toFixed(1) + '</div>' +
+                  '<div class="exam-score-label">平均分</div>' +
+                '</div>' +
+                '<span class="exam-arrow">›</span>' +
+              '</div>' +
+            '</button>';
+        }
+        container.innerHTML = html;
+
+        var rows = container.querySelectorAll("[data-exam-idx]");
+        for (var j = 0; j < rows.length; j++) {
+          rows[j].addEventListener("click", function () {
+            var idx = parseInt(this.getAttribute("data-exam-idx"), 10);
+            var ex = shown[idx];
+            var trs = "";
+            var clsList = ex.classes || [];
+            for (var k = 0; k < clsList.length; k++) {
+              var c = clsList[k];
+              trs +=
+                "<tr>" +
+                  "<td><strong>" + escapeHtml(c.class_name) + "</strong></td>" +
+                  "<td>" + c.graded + "/" + c.total + "</td>" +
+                  "<td>" + Number(c.avg).toFixed(1) + "</td>" +
+                  "<td>" + Number(c.excellent_rate).toFixed(1) + "%</td>" +
+                  "<td>" + Number(c.pass_rate).toFixed(1) + "%</td>" +
+                "</tr>";
+            }
+            openModal(
+              ex.title + "（三班对比）",
+              "<p style='margin:0 0 8px 0;'>" + escapeHtml(ex.type) + " · " + escapeHtml(ex.date) + " · " + escapeHtml(ex.status) + "</p>" +
+              "<table class='modal-table'>" +
+                "<thead><tr><th>班级</th><th>已批</th><th>平均分</th><th>优秀率</th><th>及格率</th></tr></thead>" +
+                "<tbody>" + trs + "</tbody>" +
+              "</table>"
+            );
+          });
+        }
+      }
+
+      function renderTrendChart(labels, values) {
+        var svg = document.getElementById("trend-chart");
+        if (!labels || !values || !values.length) {
+          svg.innerHTML = "";
+          return;
+        }
+        var w = 480, h = 145;
+        var padL = 38, padR = 26, padT = 22, padB = 30;
+        var minV = 70, maxV = 100;
+        var innerW = w - padL - padR;
+        var innerH = h - padT - padB;
+
+        var pts = [];
+        for (var i = 0; i < values.length; i++) {
+          var v = values[i];
+          var x = values.length === 1 ? padL + innerW / 2 : padL + (innerW * i) / (values.length - 1);
+          var clamped = Math.max(minV, Math.min(maxV, v));
+          var y = padT + innerH - ((clamped - minV) / (maxV - minV)) * innerH;
+          pts.push({ x: x, y: y, v: v, label: labels[i] });
+        }
+
+        var parts = [];
+        parts.push('<defs><linearGradient id="ypbAreaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1E7B6D" stop-opacity="0.22"/><stop offset="100%" stop-color="#1E7B6D" stop-opacity="0.01"/></linearGradient></defs>');
+
+        var ticks = [70, 80, 90, 100];
+        for (var t = 0; t < ticks.length; t++) {
+          var tv = ticks[t];
+          var ty = padT + innerH - ((tv - minV) / (maxV - minV)) * innerH;
+          parts.push('<line x1="' + padL + '" y1="' + ty.toFixed(1) + '" x2="' + (w - padR) + '" y2="' + ty.toFixed(1) + '" stroke="#EFE8D8" stroke-width="1" />');
+          parts.push('<text x="' + (padL - 8) + '" y="' + (ty + 4).toFixed(1) + '" text-anchor="end" font-size="11" fill="#928C80">' + tv + '</text>');
+        }
+
+        var lineD = "";
+        for (var p = 0; p < pts.length; p++) {
+          lineD += (p === 0 ? "M " : " L ") + pts[p].x.toFixed(1) + " " + pts[p].y.toFixed(1);
+        }
+        var areaD = lineD + " L " + pts[pts.length - 1].x.toFixed(1) + " " + (padT + innerH) + " L " + pts[0].x.toFixed(1) + " " + (padT + innerH) + " Z";
+        parts.push('<path d="' + areaD + '" fill="url(#ypbAreaGrad)" />');
+        parts.push('<path d="' + lineD + '" fill="none" stroke="#1E7B6D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />');
+
+        for (var m = 0; m < pts.length; m++) {
+          var pt = pts[m];
+          parts.push('<circle cx="' + pt.x.toFixed(1) + '" cy="' + pt.y.toFixed(1) + '" r="4.5" fill="#FFFDF9" stroke="#1E7B6D" stroke-width="2.4" />');
+          parts.push('<text x="' + pt.x.toFixed(1) + '" y="' + (pt.y - 10).toFixed(1) + '" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1F2421">' + Number(pt.v).toFixed(1) + '</text>');
+          parts.push('<text x="' + pt.x.toFixed(1) + '" y="' + (h - 8) + '" text-anchor="middle" font-size="11" fill="#666258">' + escapeHtml(pt.label) + '</text>');
+        }
+
+        svg.innerHTML = parts.join("");
+      }
+
+      function renderAnalytics(key) {
+        if (!dashboardData || !dashboardData.analytics) return;
+        var a = dashboardData.analytics[key] || dashboardData.analytics.all;
+        document.getElementById("kpi-avg").textContent = Number(a.avg).toFixed(1);
+        document.getElementById("kpi-exc").innerHTML = Number(a.excellent_rate).toFixed(1) + '<span class="kpi-unit">%</span>';
+        document.getElementById("kpi-pass").innerHTML = Number(a.pass_rate).toFixed(1) + '<span class="kpi-unit">%</span>';
+        document.getElementById("analytics-class-label").textContent = a.label;
+        document.getElementById("focus-note").textContent = a.focus_note || "";
+
+        renderTrendChart(a.trend_labels, a.trend_values);
+
+        var barHtml = "";
+        var legHtml = "";
+        var dist = a.distribution || [];
+        for (var i = 0; i < dist.length; i++) {
+          var d = dist[i];
+          barHtml += '<div class="dist-seg" style="width:' + d.pct + '%; background:' + escapeHtml(d.color) + ';" title="' + escapeHtml(d.label) + ' ' + d.count + '人"></div>';
+          legHtml +=
+            '<span class="dist-legend-item">' +
+              '<span class="dist-swatch" style="background:' + escapeHtml(d.color) + ';"></span>' +
+              '<span>' + escapeHtml(d.label) + ' ' + d.count + '人 (' + d.pct + '%)</span>' +
+            '</span>';
+        }
+        document.getElementById("dist-bar").innerHTML = barHtml;
+        document.getElementById("dist-legend").innerHTML = legHtml;
+      }
+
+      var tabs = document.querySelectorAll("#class-tabs .seg-tab");
+      for (var i = 0; i < tabs.length; i++) {
+        tabs[i].addEventListener("click", function () {
+          for (var j = 0; j < tabs.length; j++) tabs[j].classList.remove("active");
+          this.classList.add("active");
+          renderAnalytics(this.getAttribute("data-key"));
+        });
+      }
+
+      updateGreeting();
+
+      fetch("/api/dashboard", { credentials: "same-origin" })
+        .then(function (resp) {
+          if (resp.status === 401) {
+            window.location.href = "/login";
+            return null;
+          }
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+          return resp.json();
+        })
+        .then(function (data) {
+          if (!data) return;
+          dashboardData = data;
+          updateGreeting(data.teacher_name);
+          if (data.username) {
+            document.getElementById("user-name").textContent = data.username;
+            document.getElementById("user-avatar").textContent = data.username.slice(0, 1).toUpperCase();
+          } else if (data.teacher_name) {
+            document.getElementById("user-name").textContent = data.teacher_name;
+            document.getElementById("user-avatar").textContent = data.teacher_name.slice(0, 1);
+          }
+          if (data.classes && data.classes.length) {
+            var total = 0;
+            var segs = [];
+            for (var c = 0; c < data.classes.length; c++) {
+              total += data.classes[c].count;
+              segs.push(data.classes[c].short + data.classes[c].count + "人");
+            }
+            document.getElementById("class-summary").textContent = "六年级英语 · " + segs.join(" · ") + " · 共" + total + "人";
+          }
+          renderPending(data.pending_papers || []);
+          renderRecentWork(data.recent_work || []);
+          renderRecentExams(data.recent_exams || []);
+          renderAnalytics("all");
+        })
+        .catch(function () {
+          document.getElementById("pending-list").innerHTML = '<div class="loading-text">数据加载失败，请刷新页面重试。</div>';
+        });
+    })();
+  </script>
+</body>
+</html>
