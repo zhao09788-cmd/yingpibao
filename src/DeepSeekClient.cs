@@ -68,6 +68,7 @@ namespace YingPiBao
         public string created_at { get; set; }
         public double total_score { get; set; }
         public int question_count { get; set; }
+        public string paper_text { get; set; }
         public List<ExamSection> sections { get; set; }
 
         public ExamRecord()
@@ -77,6 +78,7 @@ namespace YingPiBao
             exam_type = "小测";
             date = "";
             created_at = "";
+            paper_text = "";
             sections = new List<ExamSection>();
         }
     }
@@ -93,11 +95,222 @@ namespace YingPiBao
         public bool ok { get; set; }
         public List<ExamSection> sections { get; set; }
         public int extracted_chars { get; set; }
+        public string paper_text { get; set; }
         public string error { get; set; }
 
         public ParsePaperResult()
         {
+            paper_text = "";
             sections = new List<ExamSection>();
+        }
+    }
+
+    public static class ExamPaperLocalParser
+    {
+        private static readonly Regex SectionHeaderRx = new Regex(
+            @"^\s*(?:[一二三四五六七八九十]+[、.．]|(?:VIII|VII|VI|IV|IX|III|II|I|V|X)[.、．]|第[一二三四五六七八九十\d]+(?:部分|大题)|Part\s*[A-Z\d]+)\s*(.*)$",
+            RegexOptions.IgnoreCase);
+
+        private static readonly Regex SlotRx = new Regex(
+            @"([（(][\s\u00A0\u3000._＿]*[）)]|[_＿]{2,})");
+
+        private static readonly Regex LeadingNumRx = new Regex(
+            @"^\s*(\d{1,3})\s*[.．、）)]");
+
+        private static readonly Regex PerScoreRx = new Regex(
+            @"每(?:小)?题\s*(\d+(?:\.\d+)?)\s*分");
+
+        private static readonly Regex TotalScoreRx = new Regex(
+            @"(?:共|满分)\s*(\d+(?:\.\d+)?)\s*分|[（(]\s*(\d+(?:\.\d+)?)\s*分\s*[）)]");
+
+        public static bool IsEssayTitle(string title)
+        {
+            if (string.IsNullOrWhiteSpace(title)) return false;
+            string t = title.ToLowerInvariant();
+            return t.Contains("作文") || t.Contains("书面表达") || t.Contains("写作") ||
+                   t.Contains("小练笔") || t.Contains("writing") || t.Contains("composition");
+        }
+
+        public static ParsePaperResult ParseLocally(string paperText)
+        {
+            var result = new ParsePaperResult();
+            if (string.IsNullOrWhiteSpace(paperText))
+            {
+                result.error = "试卷内容为空。";
+                return result;
+            }
+
+            string normalized = paperText.Replace("\r\n", "\n").Replace("\r", "\n");
+            result.paper_text = normalized;
+            result.extracted_chars = normalized.Length;
+
+            string[] lines = normalized.Split('\n');
+            ExamSection curSec = null;
+            bool curIsEssay = false;
+            double curPerScore = 0;
+            double curTotalScore = 0;
+            int autoNo = 1;
+
+            Action finalizeCurSection = delegate()
+            {
+                if (curSec == null) return;
+                if (curIsEssay)
+                {
+                    if (curSec.questions.Count == 0)
+                    {
+                        curSec.questions.Add(new ExamQuestion
+                        {
+                            no = autoNo.ToString(),
+                            type = "essay",
+                            options = new List<string>(),
+                            score = curTotalScore > 0 ? curTotalScore : 15,
+                            lines = 10,
+                            prompt_hint = "作文题无需输入答案",
+                            answer = ""
+                        });
+                        autoNo++;
+                    }
+                    result.sections.Add(curSec);
+                    return;
+                }
+
+                if (curSec.questions.Count > 0)
+                {
+                    double scoreToUse = curPerScore;
+                    if (scoreToUse <= 0 && curTotalScore > 0)
+                    {
+                        scoreToUse = Math.Round(curTotalScore / curSec.questions.Count, 1);
+                    }
+                    if (scoreToUse <= 0) scoreToUse = 2;
+                    for (int k = 0; k < curSec.questions.Count; k++)
+                    {
+                        if (curSec.questions[k].score <= 0) curSec.questions[k].score = scoreToUse;
+                    }
+                    result.sections.Add(curSec);
+                }
+            };
+
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                string trimmed = line.Trim();
+                if (trimmed.Length == 0) continue;
+
+                Match secMatch = SectionHeaderRx.Match(trimmed);
+                if (secMatch.Success && trimmed.Length <= 80)
+                {
+                    finalizeCurSection();
+                    curSec = new ExamSection { title = trimmed };
+                    curIsEssay = IsEssayTitle(trimmed);
+                    curPerScore = 0;
+                    curTotalScore = 0;
+
+                    Match ps = PerScoreRx.Match(trimmed);
+                    if (ps.Success) double.TryParse(ps.Groups[1].Value, out curPerScore);
+
+                    Match ts = TotalScoreRx.Match(trimmed);
+                    if (ts.Success)
+                    {
+                        string g = ts.Groups[1].Success ? ts.Groups[1].Value : ts.Groups[2].Value;
+                        double.TryParse(g, out curTotalScore);
+                    }
+                    continue;
+                }
+
+                if (curIsEssay) continue;
+
+                MatchCollection slotMatches = SlotRx.Matches(line);
+                if (slotMatches.Count == 0) continue;
+
+                if (curSec == null)
+                {
+                    curSec = new ExamSection { title = "一、试题" };
+                    curIsEssay = false;
+                }
+
+                string secTitleLower = (curSec.title ?? "").ToLowerInvariant();
+                bool isJudgeSec = secTitleLower.Contains("判断") || secTitleLower.Contains("正误") || secTitleLower.Contains("true") || secTitleLower.Contains("false");
+                bool isShortSec = secTitleLower.Contains("简答") || secTitleLower.Contains("问答") || secTitleLower.Contains("连词成句") || secTitleLower.Contains("句型");
+
+                string leadNo = null;
+                Match lm = LeadingNumRx.Match(trimmed);
+                if (lm.Success) leadNo = lm.Groups[1].Value;
+
+                string hint = trimmed.Length > 28 ? trimmed.Substring(0, 28) + "..." : trimmed;
+
+                for (int s = 0; s < slotMatches.Count; s++)
+                {
+                    string tok = slotMatches[s].Value;
+                    bool isBracket = tok.StartsWith("(") || tok.StartsWith("（");
+                    string qType;
+                    List<string> opts = new List<string>();
+                    if (isBracket)
+                    {
+                        if (isJudgeSec)
+                        {
+                            qType = "judge";
+                            opts.Add("T");
+                            opts.Add("F");
+                        }
+                        else
+                        {
+                            qType = "choice";
+                            opts.Add("A");
+                            opts.Add("B");
+                            opts.Add("C");
+                            opts.Add("D");
+                        }
+                    }
+                    else
+                    {
+                        qType = isShortSec ? "short_answer" : "fill";
+                    }
+
+                    string qNo;
+                    if (slotMatches.Count == 1 && !string.IsNullOrEmpty(leadNo))
+                    {
+                        qNo = leadNo;
+                        int nVal;
+                        if (int.TryParse(leadNo, out nVal) && nVal >= autoNo) autoNo = nVal + 1;
+                    }
+                    else if (slotMatches.Count > 1 && !string.IsNullOrEmpty(leadNo))
+                    {
+                        qNo = leadNo + "-" + (s + 1);
+                        if (s == 0)
+                        {
+                            int nVal;
+                            if (int.TryParse(leadNo, out nVal) && nVal >= autoNo) autoNo = nVal + 1;
+                        }
+                    }
+                    else
+                    {
+                        qNo = autoNo.ToString();
+                        autoNo++;
+                    }
+
+                    curSec.questions.Add(new ExamQuestion
+                    {
+                        no = qNo,
+                        type = qType,
+                        options = opts,
+                        score = curPerScore > 0 ? curPerScore : 0,
+                        lines = 0,
+                        prompt_hint = hint,
+                        answer = ""
+                    });
+                }
+            }
+
+            finalizeCurSection();
+
+            if (result.sections.Count == 0)
+            {
+                result.error = "未能从试卷中自动识别出括号（ ）或横线 ____，你可以尝试「AI 自动拆题」或手动添加题目。";
+                return result;
+            }
+
+            result.ok = true;
+            return result;
         }
     }
 
@@ -591,6 +804,7 @@ namespace YingPiBao
                     return result;
                 }
 
+                result.paper_text = text;
                 result.ok = true;
                 return result;
             }

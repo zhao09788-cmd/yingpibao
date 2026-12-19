@@ -1199,6 +1199,7 @@ namespace YingPiBao
             var parts = ParseMultipart(bodyBytes, boundary);
             string title = "";
             string paperText = "";
+            string mode = "ai";
             MultipartPart filePart = null;
 
             for (int i = 0; i < parts.Count; i++)
@@ -1206,6 +1207,7 @@ namespace YingPiBao
                 var p = parts[i];
                 if (p.Name == "title") title = Utf8NoBom.GetString(p.Data).Trim();
                 else if (p.Name == "paper_text") paperText = Utf8NoBom.GetString(p.Data).Trim();
+                else if (p.Name == "mode") mode = Utf8NoBom.GetString(p.Data).Trim().ToLowerInvariant();
                 else if (p.Name == "file" && p.Data != null && p.Data.Length > 0) filePart = p;
             }
 
@@ -1227,13 +1229,21 @@ namespace YingPiBao
                 return;
             }
 
-            AppSettings settings;
-            lock (DataLock)
+            ParsePaperResult parsed;
+            if (mode == "local")
             {
-                settings = LoadSettingsUnlocked();
+                parsed = ExamPaperLocalParser.ParseLocally(paperText);
             }
-
-            var parsed = DeepSeekClient.ParseExamPaper(settings, title, paperText);
+            else
+            {
+                AppSettings settings;
+                lock (DataLock)
+                {
+                    settings = LoadSettingsUnlocked();
+                }
+                parsed = DeepSeekClient.ParseExamPaper(settings, title, paperText);
+                parsed.paper_text = paperText;
+            }
             SendJson(response, 200, Json.Serialize(parsed));
         }
 
@@ -1343,6 +1353,7 @@ namespace YingPiBao
                     existing.title = req.title.Trim();
                     existing.exam_type = string.IsNullOrWhiteSpace(req.exam_type) ? existing.exam_type : req.exam_type.Trim();
                     existing.date = string.IsNullOrWhiteSpace(req.date) ? existing.date : req.date.Trim();
+                    if (req.paper_text != null) existing.paper_text = req.paper_text;
                     existing.sections = cleanSections;
                     existing.total_score = Math.Round(totalScore, 2);
                     existing.question_count = qCount;
@@ -1359,6 +1370,7 @@ namespace YingPiBao
                         created_at = DateTime.UtcNow.ToString("o"),
                         total_score = Math.Round(totalScore, 2),
                         question_count = qCount,
+                        paper_text = req.paper_text ?? "",
                         sections = cleanSections
                     };
                     exams.Add(saved);
@@ -1781,7 +1793,7 @@ namespace YingPiBao
                 "<title>英批宝 - " + HtmlEncode(title) + "</title>" +
                 "<link rel=\"icon\" href=\"/favicon.ico\" />" +
                 "<link rel=\"icon\" type=\"image/png\" href=\"/icon.png\" />" +
-                "<link rel=\"stylesheet\" href=\"/static/style.css?v=4\" />" +
+                "<link rel=\"stylesheet\" href=\"/static/style.css?v=5\" />" +
                 "</head><body>" +
                 "<header class=\"topbar\"><div class=\"topbar-inner\">" +
                 "<a class=\"brand\" href=\"/\"><img src=\"/icon.png\" alt=\"英批宝图标\" /><span class=\"brand-name\">英批宝</span></a>" +
