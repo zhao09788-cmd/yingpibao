@@ -6,7 +6,7 @@
   <title>英批宝 - 设置</title>
   <link rel="icon" href="/favicon.ico" />
   <link rel="icon" type="image/png" href="/icon.png" />
-  <link rel="stylesheet" href="/static/style.css?v=7" />
+  <link rel="stylesheet" href="/static/style.css?v=8" />
 </head>
 <body>
   <header class="topbar">
@@ -84,6 +84,36 @@
       <section class="card">
         <div class="card-head">
           <div class="card-title-group">
+            <h2 class="card-title">佳能扫描仪（Canon IJ Scan Utility）</h2>
+            <span class="card-subtitle">用于录答案时一键启动扫描仪，并将教师手写答案交给 DeepSeek 视觉识别</span>
+          </div>
+          <span class="badge badge-neutral" id="scan-status-badge">检测中...</span>
+        </div>
+
+        <div class="form-stack">
+          <div class="form-field">
+            <label for="scan-exe-path">Canon IJ Scan Utility 程序路径</label>
+            <input type="text" class="form-input" id="scan-exe-path" placeholder="C:\Program Files (x86)\Canon\IJ Scan Utility\SCANUTILITY.exe" autocomplete="off" />
+            <div class="form-hint" id="scan-exe-hint">留空则自动查找默认安装路径。</div>
+          </div>
+
+          <div class="form-field">
+            <label for="scan-output-dir">扫描文件保存目录</label>
+            <input type="text" class="form-input" id="scan-output-dir" placeholder="默认为当前用户的「文档」目录" autocomplete="off" />
+            <div class="form-hint" id="scan-dir-hint">在 Canon IJ Scan Utility 点击「文档」扫描后会自动保存到该目录。</div>
+          </div>
+
+          <div class="btn-row">
+            <button type="button" class="btn-primary" id="btn-save-scan">保存扫描设置</button>
+            <button type="button" class="btn-outline" id="btn-open-scan">打开 Canon IJ Scan Utility</button>
+          </div>
+          <div id="scan-settings-status"></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title-group">
             <h2 class="card-title">首页显示</h2>
             <span class="card-subtitle">自定义本地问候称呼</span>
           </div>
@@ -124,6 +154,24 @@
         document.getElementById("api-base-url").value = data.api_base_url || "https://api.deepseek.com";
         document.getElementById("api-model").value = data.model || "deepseek-flash";
         document.getElementById("teacher-name").value = data.teacher_name || "";
+        document.getElementById("scan-exe-path").value = data.scan_exe_path || "";
+        document.getElementById("scan-output-dir").value = data.scan_output_dir || "";
+
+        var scanBadge = document.getElementById("scan-status-badge");
+        var scanExeHint = document.getElementById("scan-exe-hint");
+        var scanDirHint = document.getElementById("scan-dir-hint");
+        if (data.scan_exe_exists && data.scan_dir_exists) {
+          scanBadge.className = "badge badge-teal";
+          scanBadge.textContent = "已就绪";
+        } else if (!data.scan_exe_exists) {
+          scanBadge.className = "badge badge-coral";
+          scanBadge.textContent = "未找到程序";
+        } else {
+          scanBadge.className = "badge badge-amber";
+          scanBadge.textContent = "目录不存在";
+        }
+        scanExeHint.textContent = data.scan_exe_exists ? "已检测到 Canon IJ Scan Utility 程序。" : "未在当前路径检测到 SCANUTILITY.exe，请检查安装位置。";
+        scanDirHint.textContent = data.scan_dir_exists ? "扫描输出目录存在，点击「文档」扫描后英批宝将自动捕获。" : "当前扫描保存目录不存在，请重新填写。";
 
         var badge = document.getElementById("key-status-badge");
         var clearBtn = document.getElementById("btn-clear-key");
@@ -226,6 +274,55 @@
               applySettingsView(d);
               setAlert("settings-status", "ok", "已清除保存的 API Key。");
             }
+          });
+      });
+
+      document.getElementById("btn-save-scan").addEventListener("click", function () {
+        var btn = this;
+        btn.disabled = true;
+        setAlert("scan-settings-status", "", "");
+        fetch("/api/settings", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            scan_exe_path: document.getElementById("scan-exe-path").value.trim(),
+            scan_output_dir: document.getElementById("scan-output-dir").value.trim()
+          })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            btn.disabled = false;
+            if (d && d.ok) {
+              applySettingsView(d);
+              setAlert("scan-settings-status", "ok", "扫描设置已保存到本机。");
+            } else {
+              setAlert("scan-settings-status", "error", (d && d.error) || "保存失败");
+            }
+          })
+          .catch(function () {
+            btn.disabled = false;
+            setAlert("scan-settings-status", "error", "网络错误，请重试。");
+          });
+      });
+
+      document.getElementById("btn-open-scan").addEventListener("click", function () {
+        var btn = this;
+        btn.disabled = true;
+        setAlert("scan-settings-status", "warn", "正在启动 Canon IJ Scan Utility...");
+        fetch("/api/scanner/start", { method: "POST", credentials: "same-origin" })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            btn.disabled = false;
+            if (d && d.ok) {
+              setAlert("scan-settings-status", "ok", d.already_running ? "Canon IJ Scan Utility 已在运行，已尝试切到前台。" : "已启动 Canon IJ Scan Utility，点击「文档」即可扫描。");
+            } else {
+              setAlert("scan-settings-status", "error", (d && d.error) || "启动失败");
+            }
+          })
+          .catch(function () {
+            btn.disabled = false;
+            setAlert("scan-settings-status", "error", "请求失败，请检查服务是否运行。");
           });
       });
 

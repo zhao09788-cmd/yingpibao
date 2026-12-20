@@ -256,7 +256,7 @@ namespace YingPiBao
 
                     if (!q.essay_no_lines)
                     {
-                        int lineCount = q.lines > 0 ? q.lines : 10;
+                        int lineCount = q.lines > 0 ? q.lines : 6;
                         if (lineCount < 1) lineCount = 1;
                         if (lineCount > 24) lineCount = 24;
                         double pitch = (q.line_spacing_mm >= 7.0 && q.line_spacing_mm <= 16.0) ? q.line_spacing_mm : 9.8;

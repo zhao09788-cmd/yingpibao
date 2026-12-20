@@ -16,12 +16,16 @@ namespace YingPiBao
         public string api_base_url { get; set; }
         public string api_key { get; set; }
         public string model { get; set; }
+        public string scan_exe_path { get; set; }
+        public string scan_output_dir { get; set; }
 
         public AppSettings()
         {
             api_base_url = "https://api.deepseek.com";
             api_key = "";
             model = "deepseek-flash";
+            scan_exe_path = "";
+            scan_output_dir = "";
         }
     }
 
@@ -122,6 +126,41 @@ namespace YingPiBao
         {
             paper_text = "";
             sections = new List<ExamSection>();
+        }
+    }
+
+    public class MatchedAnswerItem
+    {
+        public int si { get; set; }
+        public int qi { get; set; }
+        public string no { get; set; }
+        public string type { get; set; }
+        public string answer { get; set; }
+
+        public MatchedAnswerItem()
+        {
+            no = "";
+            type = "";
+            answer = "";
+        }
+    }
+
+    public class RecognizeAnswersResult
+    {
+        public bool ok { get; set; }
+        public string error { get; set; }
+        public int pages_processed { get; set; }
+        public int matched_count { get; set; }
+        public int total_fillable { get; set; }
+        public List<MatchedAnswerItem> answers { get; set; }
+        public List<string> uncertain { get; set; }
+        public string notes { get; set; }
+
+        public RecognizeAnswersResult()
+        {
+            answers = new List<MatchedAnswerItem>();
+            uncertain = new List<string>();
+            notes = "";
         }
     }
 
@@ -287,7 +326,7 @@ namespace YingPiBao
                             type = "essay",
                             options = new List<string>(),
                             score = curTotalScore > 0 ? curTotalScore : 10,
-                            lines = 10,
+                            lines = 6,
                             prompt_hint = "作文题无需输入答案",
                             answer = ""
                         });
@@ -797,7 +836,7 @@ namespace YingPiBao
 
     public static class DeepSeekClient
     {
-        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 10 * 1024 * 1024 };
+        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
         private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
 
         public static string BuildChatUrl(string baseUrl)
@@ -890,7 +929,7 @@ namespace YingPiBao
                 "3. choice 的 options 必须严格按实际选项个数填写（2个选项填 [\"A\",\"B\"]，3个填 [\"A\",\"B\",\"C\"]，4个填 [\"A\",\"B\",\"C\",\"D\"]）；judge 的 options 填 [\"T\",\"F\"]；其他题型 options 填 []。\n" +
                 "4. 短文填空段落中句内编号横线（如 people 51.____ (travel) ... They 52.____ (make)）必须逐个拆为独立的 fill 小题，严格保留原题号（51、52...）。\n" +
                 "5. score 为每小题分值（数字）。若试卷标明了大题总分但没标小题分值，请按小题数量合理均分。\n" +
-                "6. essay 题的 lines 填建议作答行数（默认 10），其他题型 lines 填 0。\n" +
+                "6. essay 题的 lines 默认填 6，其他题型 lines 填 0。\n" +
                 "7. answer 一律留空字符串 \"\"，由教师亲自录入。\n" +
                 "8. 保留原试卷大题顺序与小题题号，完整拆出每一道小题，不要遗漏。";
 
@@ -954,7 +993,7 @@ namespace YingPiBao
                             q.score = GetDouble(qDict, "score", q.type == "essay" ? 10 : 2);
                             q.prompt_hint = GetString(qDict, "prompt_hint", "");
                             q.answer = "";
-                            q.lines = q.type == "essay" ? ClampInt((int)GetDouble(qDict, "lines", 10), 4, 24) : 0;
+                            q.lines = q.type == "essay" ? ClampInt((int)GetDouble(qDict, "lines", 6), 1, 24) : 0;
 
                             if (q.type == "choice")
                             {
@@ -997,6 +1036,248 @@ namespace YingPiBao
                 result.error = "解析 AI 返回结果失败：" + ex.Message;
                 return result;
             }
+        }
+
+        public static RecognizeAnswersResult RecognizeHandwrittenAnswers(AppSettings settings, string examTitle, List<ExamSection> sections, List<ScanPageImage> pages)
+        {
+            var result = new RecognizeAnswersResult();
+            if (settings == null || string.IsNullOrWhiteSpace(settings.api_key))
+            {
+                result.error = "尚未配置 DeepSeek API Key，请先前往「设置」页面填写并保存。";
+                return result;
+            }
+            if (pages == null || pages.Count == 0)
+            {
+                result.error = "请先扫描或选择至少一张教师手写答案图片/PDF。";
+                return result;
+            }
+            if (pages.Count > 8)
+            {
+                pages = pages.GetRange(0, 8);
+            }
+            result.pages_processed = pages.Count;
+
+            var fillable = new List<MatchedAnswerItem>();
+            var exactMap = new Dictionary<string, List<MatchedAnswerItem>>(StringComparer.OrdinalIgnoreCase);
+            var normMap = new Dictionary<string, List<MatchedAnswerItem>>(StringComparer.OrdinalIgnoreCase);
+            var promptSb = new StringBuilder();
+            promptSb.AppendLine("考试名称：" + (string.IsNullOrWhiteSpace(examTitle) ? "英语测验" : examTitle.Trim()));
+            promptSb.AppendLine("请识别图片中的教师手写参考答案，并按以下题号清单匹配（作文题已跳过）：");
+
+            if (sections != null)
+            {
+                for (int si = 0; si < sections.Count; si++)
+                {
+                    var sec = sections[si];
+                    if (sec == null || sec.questions == null) continue;
+                    for (int qi = 0; qi < sec.questions.Count; qi++)
+                    {
+                        var q = sec.questions[qi];
+                        if (q == null) continue;
+                        string qType = NormalizeType(q.type);
+                        if (qType == "essay") continue;
+
+                        string qNo = string.IsNullOrWhiteSpace(q.no) ? (fillable.Count + 1).ToString() : q.no.Trim();
+                        var item = new MatchedAnswerItem
+                        {
+                            si = si,
+                            qi = qi,
+                            no = qNo,
+                            type = qType,
+                            answer = ""
+                        };
+                        fillable.Add(item);
+
+                        if (!exactMap.ContainsKey(qNo)) exactMap[qNo] = new List<MatchedAnswerItem>();
+                        exactMap[qNo].Add(item);
+
+                        string normNo = NormalizeQuestionNo(qNo);
+                        if (normNo.Length > 0)
+                        {
+                            if (!normMap.ContainsKey(normNo)) normMap[normNo] = new List<MatchedAnswerItem>();
+                            normMap[normNo].Add(item);
+                        }
+
+                        string optsDesc = "";
+                        if (qType == "choice")
+                        {
+                            optsDesc = (q.options != null && q.options.Count > 0) ? string.Join("/", q.options.ToArray()) : "A/B/C/D";
+                            optsDesc = " [选项:" + optsDesc + "]";
+                        }
+                        else if (qType == "judge")
+                        {
+                            optsDesc = " [T/F]";
+                        }
+
+                        string hint = string.IsNullOrWhiteSpace(q.prompt_hint) ? "" : (" " + q.prompt_hint.Trim());
+                        if (hint.Length > 36) hint = hint.Substring(0, 36);
+                        promptSb.Append("- 题号 ").Append(qNo).Append(" (").Append(qType).Append(')').Append(optsDesc);
+                        if (hint.Length > 0) promptSb.Append(hint);
+                        promptSb.AppendLine();
+                    }
+                }
+            }
+
+            result.total_fillable = fillable.Count;
+            if (fillable.Count == 0)
+            {
+                result.error = "当前测验没有需要录入答案的非作文题。";
+                return result;
+            }
+
+            string systemPrompt =
+                "你是一名专业的英语教师手写答案识别助手。请仔细查看教师扫描的手写参考答案（可能包含多页），严格输出合法 JSON 对象，不要输出任何额外说明或 markdown。\n" +
+                "输出格式：{\"answers\":[{\"no\":\"1\",\"answer\":\"A\"}],\"uncertain\":[\"12\"],\"notes\":\"简短说明\"}\n" +
+                "规则：\n" +
+                "1. 严格按用户给出的题号清单 no 输出对应答案，忽略作文题，不要编造清单外或未作答的题目。\n" +
+                "2. choice 选择题只输出大写字母（如 A、B、C、D）。\n" +
+                "3. judge 判断题统一转为 T（√/对/正确/True）或 F（×/错/错误/False）。\n" +
+                "4. fill 填空题与 short_answer 简答题准确还原教师手写英文或中文答案，保留正确拼写、大小写、撇号与必要标点，不要带题号前缀。\n" +
+                "5. 若某题字迹模糊、有涂改不确定或没有看到答案，不要猜测，将其题号放入 uncertain 数组。\n" +
+                "6. 如有涂改划掉的旧答案，以教师最终保留的新答案或清晰圈选为准。";
+
+            var userContent = new List<object>();
+            userContent.Add(new Dictionary<string, object>
+            {
+                { "type", "text" },
+                { "text", promptSb.ToString() }
+            });
+            for (int i = 0; i < pages.Count; i++)
+            {
+                var p = pages[i];
+                if (p == null || p.Bytes == null || p.Bytes.Length == 0) continue;
+                string mime = string.IsNullOrWhiteSpace(p.MimeType) ? "image/jpeg" : p.MimeType;
+                string dataUrl = "data:" + mime + ";base64," + Convert.ToBase64String(p.Bytes);
+                userContent.Add(new Dictionary<string, object>
+                {
+                    { "type", "image_url" },
+                    { "image_url", new Dictionary<string, object> { { "url", dataUrl } } }
+                });
+            }
+
+            string model = string.IsNullOrWhiteSpace(settings.model) ? "deepseek-flash" : settings.model.Trim();
+            var payload = new Dictionary<string, object>();
+            payload["model"] = model;
+            payload["temperature"] = 0.0;
+            payload["response_format"] = new Dictionary<string, object> { { "type", "json_object" } };
+            payload["messages"] = new object[]
+            {
+                new Dictionary<string, object> { { "role", "system" }, { "content", systemPrompt } },
+                new Dictionary<string, object> { { "role", "user" }, { "content", userContent } }
+            };
+
+            string err;
+            string rawContent = SendChatRequest(settings, payload, 180000, out err);
+            if (err != null)
+            {
+                result.error = err;
+                return result;
+            }
+
+            try
+            {
+                string jsonText = StripCodeFence(rawContent);
+                var parsed = Json.Deserialize<Dictionary<string, object>>(jsonText);
+                if (parsed == null)
+                {
+                    result.error = "AI 返回结果不是合法 JSON，请重试。";
+                    return result;
+                }
+
+                var rawAnswers = parsed.ContainsKey("answers") ? parsed["answers"] as System.Collections.ArrayList : null;
+                var usedSlots = new HashSet<string>();
+
+                if (rawAnswers != null)
+                {
+                    foreach (object o in rawAnswers)
+                    {
+                        var aDict = o as Dictionary<string, object>;
+                        if (aDict == null) continue;
+                        string rawNo = GetString(aDict, "no", "");
+                        string rawAns = GetString(aDict, "answer", "");
+                        if (rawNo.Length == 0 || rawAns.Length == 0) continue;
+
+                        MatchedAnswerItem target = null;
+                        if (exactMap.ContainsKey(rawNo))
+                        {
+                            for (int k = 0; k < exactMap[rawNo].Count; k++)
+                            {
+                                var cand = exactMap[rawNo][k];
+                                string key = cand.si + "_" + cand.qi;
+                                if (!usedSlots.Contains(key)) { target = cand; break; }
+                            }
+                        }
+                        if (target == null)
+                        {
+                            string norm = NormalizeQuestionNo(rawNo);
+                            if (norm.Length > 0 && normMap.ContainsKey(norm))
+                            {
+                                for (int k = 0; k < normMap[norm].Count; k++)
+                                {
+                                    var cand = normMap[norm][k];
+                                    string key = cand.si + "_" + cand.qi;
+                                    if (!usedSlots.Contains(key)) { target = cand; break; }
+                                }
+                            }
+                        }
+                        if (target == null) continue;
+
+                        string cleaned = CleanRecognizedAnswer(target.type, rawAns);
+                        if (cleaned.Length == 0) continue;
+
+                        usedSlots.Add(target.si + "_" + target.qi);
+                        result.answers.Add(new MatchedAnswerItem
+                        {
+                            si = target.si,
+                            qi = target.qi,
+                            no = target.no,
+                            type = target.type,
+                            answer = cleaned
+                        });
+                    }
+                }
+
+                result.matched_count = result.answers.Count;
+                result.uncertain = ReadStringList(parsed, "uncertain");
+                result.notes = GetString(parsed, "notes", "");
+                result.ok = true;
+                return result;
+            }
+            catch (Exception ex)
+            {
+                result.error = "解析 AI 识别结果失败：" + ex.Message;
+                return result;
+            }
+        }
+
+        private static string NormalizeQuestionNo(string no)
+        {
+            if (string.IsNullOrWhiteSpace(no)) return "";
+            string t = no.Trim();
+            t = Regex.Replace(t, @"^[第\s]+", "");
+            t = Regex.Replace(t, @"[.．、:：\s题()（）]+$", "");
+            return t.Trim();
+        }
+
+        private static string CleanRecognizedAnswer(string qType, string raw)
+        {
+            string a = (raw ?? "").Trim();
+            if (a.Length == 0) return "";
+            if (qType == "choice")
+            {
+                Match m = Regex.Match(a.ToUpperInvariant(), @"[A-E]");
+                return m.Success ? m.Value : "";
+            }
+            if (qType == "judge")
+            {
+                string upper = a.ToUpperInvariant();
+                if (upper == "T" || upper == "TRUE" || a == "√" || a == "✓" || a == "对" || a == "正确" || a == "是")
+                    return "T";
+                if (upper == "F" || upper == "FALSE" || a == "×" || a == "✗" || a == "错" || a == "错误" || a == "否")
+                    return "F";
+                return upper.StartsWith("T") ? "T" : (upper.StartsWith("F") ? "F" : "");
+            }
+            return a;
         }
 
         private static string SendChatRequest(AppSettings settings, Dictionary<string, object> payload, int timeoutMs, out string error)

@@ -6,7 +6,7 @@
   <title>英批宝 - 测验</title>
   <link rel="icon" href="/favicon.ico" />
   <link rel="icon" type="image/png" href="/icon.png" />
-  <link rel="stylesheet" href="/static/style.css?v=7" />
+  <link rel="stylesheet" href="/static/style.css?v=8" />
 </head>
 <body>
   <header class="topbar">
@@ -148,6 +148,8 @@
               </div>
             </div>
 
+            <button type="button" class="btn-scan-accent" id="btn-open-scan-modal">扫描手写答案（佳能 IJ Scan）</button>
+
             <div class="dock-active-card" id="dock-active-card">
               <div class="loading-text">点击左侧试卷上的任意括号（ ）或横线 ____ 开始录入答案。</div>
             </div>
@@ -206,6 +208,57 @@
       </div>
     </div>
   </main>
+
+  <!-- 佳能 IJ Scan 扫描手写答案模态框 -->
+  <div class="modal-backdrop hidden" id="scan-answer-modal" role="dialog" aria-modal="true" aria-labelledby="scan-modal-title">
+    <div class="modal-panel scan-modal-panel">
+      <div class="modal-head">
+        <h3 class="modal-title" id="scan-modal-title">扫描教师手写答案（佳能 IJ Scan + DeepSeek 识别）</h3>
+        <button type="button" class="modal-close" id="btn-scan-close" aria-label="关闭">&times;</button>
+      </div>
+      <div class="scan-modal-body">
+        <div class="scan-guide">
+          <strong>操作步骤：</strong>将手写参考答案卷放在佳能 G3830 扫描玻璃上，点击下方「启动 Canon IJ Scan 并监听扫描」，在弹出的 Canon IJ Scan Utility 窗口点击 <strong>「文档」</strong> 即可自动捕获（多页答案翻页后继续点「文档」）。也可以直接点击「最近扫描件」或手动选择图片 / PDF。
+        </div>
+
+        <div class="scan-toolbar">
+          <button type="button" class="btn-primary btn-sm" id="btn-scan-launch">启动 Canon IJ Scan 并监听扫描</button>
+          <button type="button" class="btn-outline btn-sm" id="btn-scan-pick-files">手动选择扫描件 / 照片</button>
+          <input type="file" id="scan-file-input" accept=".pdf,.jpg,.jpeg,.png,.bmp,.webp" multiple style="display:none;" />
+          <span class="scan-listen-banner" id="scan-listen-banner" style="display:none;">
+            <span class="scan-pulse"></span>
+            <span id="scan-listen-text">正在监听扫描目录...</span>
+          </span>
+        </div>
+
+        <div id="scan-recent-section">
+          <div class="scan-section-label" id="scan-recent-label">最近扫描件（点击快速加入）：</div>
+          <div class="scan-recent-row" id="scan-recent-row">
+            <span style="font-size:12px; color:var(--ink-muted);">正在读取扫描目录...</span>
+          </div>
+        </div>
+
+        <div>
+          <div class="scan-section-label" id="scan-queue-label">待识别文件（0）</div>
+          <div id="scan-queue-wrap">
+            <div class="scan-queue-empty">暂未添加扫描件。点击上方「启动 Canon IJ Scan 并监听扫描」或选择最近扫描件。</div>
+          </div>
+        </div>
+
+        <div id="scan-modal-status"></div>
+      </div>
+      <div class="scan-modal-foot">
+        <label class="inline-check" style="font-size:13px;">
+          <input type="checkbox" id="scan-overwrite-chk" checked />
+          覆盖已录入的答案
+        </label>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="btn-outline btn-sm" id="btn-scan-cancel">取消</button>
+          <button type="button" class="btn-primary btn-sm" id="btn-scan-recognize" style="padding:8px 16px;">交给 DeepSeek 识别并填入答案</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <script>
     (function () {
@@ -540,7 +593,7 @@
               '<label class="inline-check"><input type="checkbox" class="sh-enolines" data-si="' + si + '" data-qi="' + qi + '"' + (qq.essay_no_lines ? ' checked' : '') + ' /> 留白不画横线</label>' +
               '<div style="display:inline-flex; align-items:center; gap:6px; margin-left:auto;">' +
                 '<span style="font-size:12px; color:var(--ink-secondary);">行数</span>' +
-                '<input type="number" min="1" max="24" class="form-input sh-elines" data-si="' + si + '" data-qi="' + qi + '" value="' + (qq.lines || 10) + '" style="width:66px; padding:5px 8px;" />' +
+                '<input type="number" min="1" max="24" class="form-input sh-elines" data-si="' + si + '" data-qi="' + qi + '" value="' + (qq.lines || 6) + '" style="width:66px; padding:5px 8px;" />' +
                 '<span style="font-size:12px; color:var(--ink-secondary);">行距(mm)</span>' +
                 '<input type="number" step="0.5" min="7" max="16" class="form-input sh-elsp" data-si="' + si + '" data-qi="' + qi + '" value="' + lsp + '" style="width:72px; padding:5px 8px;" />' +
               '</div>' +
@@ -632,7 +685,7 @@
         });
         container.querySelectorAll(".sh-elines").forEach(function (el) {
           el.addEventListener("input", function () {
-            sheetExam.sections[+this.dataset.si].questions[+this.dataset.qi].lines = parseInt(this.value, 10) || 10;
+            sheetExam.sections[+this.dataset.si].questions[+this.dataset.qi].lines = parseInt(this.value, 10) || 6;
             scheduleSheetPreview();
           });
         });
@@ -661,6 +714,7 @@
               q.essay_topic = "";
               q.essay_no_lines = false;
               q.line_spacing_mm = 0;
+              if (q.type === "essay") q.lines = 6;
             }
           });
         });
@@ -966,7 +1020,7 @@
             var eq = essays[ei];
             eHtml +=
               '<div class="essay-list-strip">' +
-                '<span><strong>' + escapeHtml(eq.sec.title || '作文题') + '</strong>（' + eq.q.score + ' 分）— 无需输入答案，答题卡自动保留 <strong>' + (eq.q.lines || 10) + '</strong> 行横线</span>' +
+                '<span><strong>' + escapeHtml(eq.sec.title || '作文题') + '</strong>（' + eq.q.score + ' 分）— 无需输入答案，答题卡自动保留 <strong>' + (eq.q.lines || 6) + '</strong> 行横线</span>' +
                 '<button type="button" class="btn-outline btn-sm" data-si="' + eq.si + '" data-qi="' + eq.qi + '">调整行数/分值</button>' +
               '</div>';
           }
@@ -1053,7 +1107,7 @@
             '<div class="alert-inline alert-ok" style="margin-top:0;">作文题无需输入答案，生成答题卡时自动留出作答横线。</div>' +
             '<div style="display:flex; align-items:center; gap:8px;">' +
               '<label style="font-size:13px; color:var(--ink-secondary);">横线行数：</label>' +
-              '<input type="number" min="4" max="24" id="dock-lines-inp" class="form-input" value="' + (q.lines || 10) + '" style="width:84px; padding:6px 10px;" />' +
+              '<input type="number" min="1" max="24" id="dock-lines-inp" class="form-input" value="' + (q.lines || 6) + '" style="width:84px; padding:6px 10px;" />' +
               '<span class="width-tag">行</span>' +
             '</div>';
         } else {
@@ -1097,7 +1151,7 @@
           q.answer = "";
           if (q.type === "choice") { q.options = ["A", "B", "C", "D"]; q.lines = 0; }
           else if (q.type === "judge") { q.options = ["T", "F"]; q.lines = 0; }
-          else if (q.type === "essay") { q.options = []; q.lines = q.lines || 10; }
+          else if (q.type === "essay") { q.options = []; q.lines = q.lines || 6; }
           else { q.options = []; q.lines = 0; }
           renderWorkspace(true);
         });
@@ -1171,7 +1225,7 @@
         var linesInp = document.getElementById("dock-lines-inp");
         if (linesInp) {
           linesInp.addEventListener("input", function () {
-            q.lines = parseInt(this.value, 10) || 10;
+            q.lines = parseInt(this.value, 10) || 6;
             renderPaperPane();
           });
         }
@@ -1237,7 +1291,7 @@
           type: type,
           options: type === "choice" ? ["A", "B", "C", "D"] : (type === "judge" ? ["T", "F"] : []),
           score: type === "essay" ? 10 : 2,
-          lines: type === "essay" ? 10 : 0,
+          lines: type === "essay" ? 6 : 0,
           prompt_hint: "",
           answer: ""
         });
@@ -1403,6 +1457,331 @@
 
       document.getElementById("btn-new-exam").addEventListener("click", function () { openEditor(null); });
       document.getElementById("btn-back-list").addEventListener("click", showListView);
+
+      // Canon IJ Scan + DeepSeek handwritten answer recognition
+      var scanQueue = []; // { kind: 'server'|'local', key, name, size, file?, previewUrl? }
+      var scanRecentFiles = [];
+      var scanPollTimer = null;
+      var scanListenSinceTicks = "0";
+      var scanKnownAtStart = {};
+
+      function formatBytesShort(b) {
+        var n = Number(b || 0);
+        if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(2) + " MB";
+        if (n >= 1024) return Math.round(n / 1024) + " KB";
+        return n + " B";
+      }
+
+      function stopScanPolling() {
+        if (scanPollTimer) {
+          clearInterval(scanPollTimer);
+          scanPollTimer = null;
+        }
+        document.getElementById("scan-listen-banner").style.display = "none";
+      }
+
+      function closeScanModal() {
+        stopScanPolling();
+        document.getElementById("scan-answer-modal").classList.add("hidden");
+      }
+
+      function hasScanKey(key) {
+        for (var i = 0; i < scanQueue.length; i++) {
+          if (scanQueue[i].key === key) return true;
+        }
+        return false;
+      }
+
+      function addServerScanFile(info, silent) {
+        if (!info || !info.name) return false;
+        var key = "server:" + info.name;
+        if (hasScanKey(key)) return false;
+        scanQueue.push({
+          kind: "server",
+          key: key,
+          name: info.name,
+          size: info.size || 0,
+          previewUrl: "/api/scanner/preview?file=" + encodeURIComponent(info.name) + "&t=" + Date.now()
+        });
+        renderScanQueue();
+        renderScanRecent();
+        if (!silent) setAlert("scan-modal-status", "", "");
+        return true;
+      }
+
+      function addLocalScanFiles(fileList) {
+        if (!fileList || !fileList.length) return;
+        for (var i = 0; i < fileList.length; i++) {
+          var f = fileList[i];
+          var key = "local:" + f.name + ":" + f.size + ":" + f.lastModified;
+          if (hasScanKey(key)) continue;
+          var isImg = /\.(jpg|jpeg|png|bmp|webp)$/i.test(f.name || "");
+          scanQueue.push({
+            kind: "local",
+            key: key,
+            name: f.name,
+            size: f.size || 0,
+            file: f,
+            previewUrl: isImg ? URL.createObjectURL(f) : ""
+          });
+        }
+        renderScanQueue();
+        setAlert("scan-modal-status", "", "");
+      }
+
+      function renderScanRecent() {
+        var row = document.getElementById("scan-recent-row");
+        if (!scanRecentFiles.length) {
+          row.innerHTML = '<span style="font-size:12px; color:var(--ink-muted);">扫描目录中暂无最近的 PDF / 图片文件。</span>';
+          return;
+        }
+        var html = "";
+        for (var i = 0; i < scanRecentFiles.length; i++) {
+          var rf = scanRecentFiles[i];
+          var added = hasScanKey("server:" + rf.name);
+          html +=
+            '<button type="button" class="scan-recent-chip' + (added ? ' added' : '') + '" data-idx="' + i + '">' +
+              '<span>' + escapeHtml(rf.name) + '</span>' +
+              '<span style="color:var(--ink-muted); font-size:11px;">' + (added ? '已加入' : formatBytesShort(rf.size)) + '</span>' +
+            '</button>';
+        }
+        row.innerHTML = html;
+        row.querySelectorAll(".scan-recent-chip").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var rf = scanRecentFiles[parseInt(this.dataset.idx, 10)];
+            if (rf) addServerScanFile(rf, false);
+          });
+        });
+      }
+
+      function renderScanQueue() {
+        document.getElementById("scan-queue-label").textContent = "待识别文件（" + scanQueue.length + "）";
+        var wrap = document.getElementById("scan-queue-wrap");
+        if (!scanQueue.length) {
+          wrap.innerHTML = '<div class="scan-queue-empty">暂未添加扫描件。点击上方「启动 Canon IJ Scan 并监听扫描」或选择最近扫描件。</div>';
+          return;
+        }
+        var html = '<div class="scan-queue">';
+        for (var i = 0; i < scanQueue.length; i++) {
+          var item = scanQueue[i];
+          var thumbHtml = item.previewUrl
+            ? '<img class="scan-thumb-img" src="' + escapeHtml(item.previewUrl) + '" alt="' + escapeHtml(item.name) + '" />'
+            : '<div class="scan-thumb-fallback">' + escapeHtml((item.name.split(".").pop() || "FILE").toUpperCase()) + '</div>';
+          html +=
+            '<div class="scan-thumb-card">' +
+              '<button type="button" class="scan-thumb-del" data-idx="' + i + '" title="移除">&times;</button>' +
+              thumbHtml +
+              '<div class="scan-thumb-name" title="' + escapeHtml(item.name) + '">' + escapeHtml(item.name) + '</div>' +
+              '<div class="scan-thumb-meta">' + (item.kind === "server" ? "扫描目录 · " : "本地选择 · ") + formatBytesShort(item.size) + '</div>' +
+            '</div>';
+        }
+        html += '</div>';
+        wrap.innerHTML = html;
+        wrap.querySelectorAll(".scan-thumb-del").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var idx = parseInt(this.dataset.idx, 10);
+            var removed = scanQueue.splice(idx, 1)[0];
+            if (removed && removed.kind === "local" && removed.previewUrl) {
+              try { URL.revokeObjectURL(removed.previewUrl); } catch (e) {}
+            }
+            renderScanQueue();
+            renderScanRecent();
+          });
+        });
+      }
+
+      function loadScannerStatus() {
+        var row = document.getElementById("scan-recent-row");
+        row.innerHTML = '<span style="font-size:12px; color:var(--ink-muted);">正在读取扫描目录...</span>';
+        fetch("/api/scanner/status", { credentials: "same-origin" })
+          .then(function (r) {
+            if (r.status === 401) { window.location.href = "/login"; return null; }
+            return r.json();
+          })
+          .then(function (d) {
+            if (!d || !d.ok) {
+              row.innerHTML = '<span style="font-size:12px; color:var(--coral);">读取扫描状态失败。</span>';
+              return;
+            }
+            scanRecentFiles = d.recent_files || [];
+            scanKnownAtStart = {};
+            for (var i = 0; i < scanRecentFiles.length; i++) {
+              scanKnownAtStart[scanRecentFiles[i].name + "|" + scanRecentFiles[i].modified_ticks] = true;
+            }
+            document.getElementById("scan-recent-label").textContent =
+              "最近扫描件（" + (d.output_dir || "文档目录") + "，点击快速加入）：";
+            if (!d.exe_exists) {
+              setAlert("scan-modal-status", "warn", "未在默认位置检测到 Canon IJ Scan Utility，可前往「设置」页面配置路径，或先手动选择扫描件。");
+            }
+            renderScanRecent();
+          })
+          .catch(function () {
+            row.innerHTML = '<span style="font-size:12px; color:var(--coral);">无法连接本地服务。</span>';
+          });
+      }
+
+      function openScanModal() {
+        if (!flatQuestions().length) {
+          setAlert("editor-status", "warn", "请先识别或添加题目，再扫描手写答案。");
+          return;
+        }
+        setAlert("scan-modal-status", "", "");
+        document.getElementById("scan-answer-modal").classList.remove("hidden");
+        renderScanQueue();
+        loadScannerStatus();
+      }
+
+      function startScanPolling(sinceTicks) {
+        stopScanPolling();
+        scanListenSinceTicks = String(sinceTicks || "0");
+        document.getElementById("scan-listen-banner").style.display = "inline-flex";
+        document.getElementById("scan-listen-text").textContent = "正在监听扫描目录，请在 Canon IJ Scan Utility 点击「文档」...";
+        scanPollTimer = setInterval(function () {
+          fetch("/api/scanner/poll?since=" + encodeURIComponent(scanListenSinceTicks), { credentials: "same-origin" })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+              if (!d || !d.ok || !d.files) return;
+              var newlyAdded = 0;
+              for (var i = 0; i < d.files.length; i++) {
+                var f = d.files[i];
+                var sig = f.name + "|" + f.modified_ticks;
+                if (scanKnownAtStart[sig]) continue;
+                scanKnownAtStart[sig] = true;
+                if (addServerScanFile(f, true)) newlyAdded++;
+              }
+              if (newlyAdded > 0) {
+                document.getElementById("scan-listen-text").textContent =
+                  "已捕获 " + scanQueue.length + " 个扫描文件，继续翻页扫描或点下方识别";
+                setAlert("scan-modal-status", "ok", "已自动捕获新的扫描件（共 " + scanQueue.length + " 个待识别文件）。");
+              }
+            })
+            .catch(function () {});
+        }, 1500);
+      }
+
+      document.getElementById("btn-open-scan-modal").addEventListener("click", openScanModal);
+      document.getElementById("btn-scan-close").addEventListener("click", closeScanModal);
+      document.getElementById("btn-scan-cancel").addEventListener("click", closeScanModal);
+
+      document.getElementById("btn-scan-pick-files").addEventListener("click", function () {
+        document.getElementById("scan-file-input").click();
+      });
+      document.getElementById("scan-file-input").addEventListener("change", function () {
+        if (this.files && this.files.length) addLocalScanFiles(this.files);
+        this.value = "";
+      });
+
+      document.getElementById("btn-scan-launch").addEventListener("click", function () {
+        var btn = this;
+        btn.disabled = true;
+        setAlert("scan-modal-status", "warn", "正在启动 Canon IJ Scan Utility...");
+        fetch("/api/scanner/start", { method: "POST", credentials: "same-origin" })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            btn.disabled = false;
+            if (!d || !d.ok) {
+              setAlert("scan-modal-status", "error", escapeHtml((d && d.error) || "启动 Canon IJ Scan Utility 失败"));
+              return;
+            }
+            setAlert(
+              "scan-modal-status",
+              "ok",
+              (d.already_running ? "Canon IJ Scan Utility 已在运行，已尝试切到前台。" : "已启动 Canon IJ Scan Utility。") +
+              " 请在软件窗口中点击「文档」进行扫描，完成后会自动出现在下方。"
+            );
+            startScanPolling(d.listen_since_ticks || "0");
+          })
+          .catch(function () {
+            btn.disabled = false;
+            setAlert("scan-modal-status", "error", "启动请求失败，请检查本地服务。");
+          });
+      });
+
+      document.getElementById("btn-scan-recognize").addEventListener("click", function () {
+        if (!scanQueue.length) {
+          setAlert("scan-modal-status", "error", "请先扫描或选择至少一张教师手写答案图片 / PDF。");
+          return;
+        }
+        var btn = this;
+        var launchBtn = document.getElementById("btn-scan-launch");
+        var pickBtn = document.getElementById("btn-scan-pick-files");
+        btn.disabled = true;
+        launchBtn.disabled = true;
+        pickBtn.disabled = true;
+        setAlert("scan-modal-status", "warn", "正在提取扫描页图像并调用 " + escapeHtml(currentModel) + " 识别手写答案，请稍候...");
+
+        var fd = new FormData();
+        fd.append("exam_title", document.getElementById("exam-title").value.trim());
+        fd.append("sections_json", JSON.stringify(editorSections));
+
+        var serverNames = [];
+        for (var i = 0; i < scanQueue.length; i++) {
+          var item = scanQueue[i];
+          if (item.kind === "server") {
+            serverNames.push(item.name);
+          } else if (item.file) {
+            fd.append("files", item.file, item.name);
+          }
+        }
+        fd.append("scan_files_json", JSON.stringify(serverNames));
+
+        var overwrite = document.getElementById("scan-overwrite-chk").checked;
+
+        fetch("/api/exams/recognize-answers", { method: "POST", credentials: "same-origin", body: fd })
+          .then(function (r) {
+            if (r.status === 401) { window.location.href = "/login"; return null; }
+            return r.json();
+          })
+          .then(function (d) {
+            btn.disabled = false;
+            launchBtn.disabled = false;
+            pickBtn.disabled = false;
+            if (!d) return;
+            if (!d.ok) {
+              setAlert("scan-modal-status", "error", escapeHtml(d.error || "识别失败"));
+              return;
+            }
+
+            var applied = 0;
+            var matched = d.answers || [];
+            for (var k = 0; k < matched.length; k++) {
+              var m = matched[k];
+              if (!editorSections[m.si] || !editorSections[m.si].questions || !editorSections[m.si].questions[m.qi]) continue;
+              var q = editorSections[m.si].questions[m.qi];
+              if (q.type === "essay") continue;
+              if (!overwrite && String(q.answer || "").trim()) continue;
+              q.answer = m.answer;
+              applied++;
+            }
+
+            closeScanModal();
+            var list = flatQuestions();
+            var firstEmpty = null;
+            for (var j = 0; j < list.length; j++) {
+              if (list[j].q.type !== "essay" && !String(list[j].q.answer || "").trim()) {
+                firstEmpty = list[j];
+                break;
+              }
+            }
+            if (firstEmpty) activeRef = { si: firstEmpty.si, qi: firstEmpty.qi };
+            renderWorkspace(false, !!firstEmpty);
+
+            var msg = "已识别 " + (d.pages_processed || 0) + " 页扫描件，自动填入 " + applied + " / " + (d.total_fillable || 0) + " 题。";
+            if (d.uncertain && d.uncertain.length) {
+              msg += " 待核对题号：" + d.uncertain.join("、") + "。";
+            }
+            if (d.notes) {
+              msg += " 备注：" + d.notes;
+            }
+            setAlert("editor-status", (d.uncertain && d.uncertain.length) || applied < (d.total_fillable || 0) ? "warn" : "ok", escapeHtml(msg));
+          })
+          .catch(function () {
+            btn.disabled = false;
+            launchBtn.disabled = false;
+            pickBtn.disabled = false;
+            setAlert("scan-modal-status", "error", "识别请求超时或网络异常，请检查网络或减少单次页数重试。");
+          });
+      });
 
       loadExams();
     })();

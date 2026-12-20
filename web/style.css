@@ -1985,3 +1985,228 @@ a {
     grid-template-columns: 54px 1fr 52px;
   }
 }
+
+/* Canon Scan Modal & Handwritten Answer Recognition */
+.btn-scan-accent {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 14px;
+  border: 1.5px solid #1E7B6D;
+  border-radius: 11px;
+  background: var(--teal-soft);
+  color: #165D52;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.btn-scan-accent:hover {
+  background: #D6ECE7;
+  border-color: #165D52;
+}
+
+.scan-modal-panel {
+  max-width: 780px;
+  width: 100%;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.scan-modal-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 2px;
+}
+
+.scan-guide {
+  padding: 11px 14px;
+  background: #FAF6EC;
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.scan-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.scan-listen-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--teal-soft);
+  color: #165D52;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.scan-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #1E7B6D;
+  display: inline-block;
+  animation: ypbPulse 1.3s ease-in-out infinite;
+}
+
+@keyframes ypbPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.45); opacity: 0.45; }
+}
+
+.scan-section-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  margin-bottom: 6px;
+}
+
+.scan-recent-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.scan-recent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid var(--card-border);
+  border-radius: 999px;
+  background: #FFFEFC;
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.scan-recent-chip:hover {
+  border-color: var(--teal);
+  background: var(--teal-soft);
+}
+
+.scan-recent-chip.added {
+  border-color: var(--teal);
+  background: var(--teal-soft);
+  color: #165D52;
+  font-weight: 600;
+}
+
+.scan-queue {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+  gap: 12px;
+}
+
+.scan-queue-empty {
+  padding: 20px 14px;
+  border: 1.5px dashed #D6CCB6;
+  border-radius: 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ink-muted);
+  background: #FAF6EC;
+}
+
+.scan-thumb-card {
+  position: relative;
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  background: #FFFEFC;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.scan-thumb-img {
+  width: 100%;
+  height: 146px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--divider);
+  background: #ECE7DA;
+}
+
+.scan-thumb-fallback {
+  width: 100%;
+  height: 146px;
+  border-radius: 8px;
+  border: 1px solid var(--divider);
+  background: #FAF6EC;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.scan-thumb-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scan-thumb-meta {
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.scan-thumb-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgba(31, 36, 33, 0.14);
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--ink-secondary);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.scan-thumb-del:hover {
+  background: var(--coral-soft);
+  color: var(--coral);
+  border-color: var(--coral);
+}
+
+.scan-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid var(--divider);
+  margin-top: 6px;
+}

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Security.Cryptography;
@@ -74,6 +75,8 @@ namespace YingPiBao
         public bool clear_api_key { get; set; }
         public string model { get; set; }
         public string teacher_name { get; set; }
+        public string scan_exe_path { get; set; }
+        public string scan_output_dir { get; set; }
     }
 
     public class DeleteExamRequest
@@ -90,13 +93,13 @@ namespace YingPiBao
 
     internal static class Program
     {
-        private const int MaxBodyBytes = 10485760; // 10 MB
+        private const int MaxBodyBytes = 31457280; // 30 MB
         private const int SessionDays = 90;
         private const int SessionMaxAgeSeconds = 7776000; // 90 * 86400
         private const string SessionCookieName = "ypb_session";
 
         private static readonly object DataLock = new object();
-        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
+        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
         private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
 
         private static string _baseDir;
@@ -851,6 +854,26 @@ namespace YingPiBao
                 {
                     HandleExamPdfPreviewPost(request, response);
                 }
+                else if (method == "GET" && path == "/api/scanner/status")
+                {
+                    HandleScannerStatusGet(request, response);
+                }
+                else if (method == "POST" && path == "/api/scanner/start")
+                {
+                    HandleScannerStartPost(request, response);
+                }
+                else if (method == "GET" && path == "/api/scanner/poll")
+                {
+                    HandleScannerPollGet(request, response);
+                }
+                else if (method == "GET" && path == "/api/scanner/preview")
+                {
+                    HandleScannerPreviewGet(request, response);
+                }
+                else if (method == "POST" && path == "/api/exams/recognize-answers")
+                {
+                    HandleRecognizeAnswersPost(request, response);
+                }
                 else if (method == "GET" && path == "/analytics")
                 {
                     HandleSubpageGet(request, response, path);
@@ -1030,6 +1053,8 @@ namespace YingPiBao
                 teacherName = GetTeacherNameFromDashboardUnlocked();
             }
 
+            string scanExe = CanonScanner.ResolveScanExePath(s);
+            string scanDir = CanonScanner.ResolveScanOutputDir(s);
             var resp = new Dictionary<string, object>();
             resp["ok"] = true;
             resp["username"] = username;
@@ -1038,6 +1063,10 @@ namespace YingPiBao
             resp["masked_api_key"] = DeepSeekClient.MaskApiKey(s.api_key);
             resp["model"] = s.model;
             resp["teacher_name"] = teacherName;
+            resp["scan_exe_path"] = scanExe;
+            resp["scan_output_dir"] = scanDir;
+            resp["scan_exe_exists"] = File.Exists(scanExe);
+            resp["scan_dir_exists"] = Directory.Exists(scanDir);
             SendJson(response, 200, Json.Serialize(resp));
         }
 
@@ -1075,15 +1104,29 @@ namespace YingPiBao
             lock (DataLock)
             {
                 saved = LoadSettingsUnlocked();
-                if (!string.IsNullOrWhiteSpace(req.api_base_url))
-                    saved.api_base_url = req.api_base_url.Trim();
-                else
-                    saved.api_base_url = "https://api.deepseek.com";
+                if (req.api_base_url != null)
+                {
+                    saved.api_base_url = string.IsNullOrWhiteSpace(req.api_base_url)
+                        ? "https://api.deepseek.com"
+                        : req.api_base_url.Trim();
+                }
 
-                if (!string.IsNullOrWhiteSpace(req.model))
-                    saved.model = req.model.Trim();
-                else
-                    saved.model = "deepseek-flash";
+                if (req.model != null)
+                {
+                    saved.model = string.IsNullOrWhiteSpace(req.model)
+                        ? "deepseek-flash"
+                        : req.model.Trim();
+                }
+
+                if (req.scan_exe_path != null)
+                {
+                    saved.scan_exe_path = req.scan_exe_path.Trim();
+                }
+
+                if (req.scan_output_dir != null)
+                {
+                    saved.scan_output_dir = req.scan_output_dir.Trim();
+                }
 
                 if (req.clear_api_key)
                 {
@@ -1107,6 +1150,8 @@ namespace YingPiBao
                 savedTeacher = GetTeacherNameFromDashboardUnlocked();
             }
 
+            string savedScanExe = CanonScanner.ResolveScanExePath(saved);
+            string savedScanDir = CanonScanner.ResolveScanOutputDir(saved);
             var resp = new Dictionary<string, object>();
             resp["ok"] = true;
             resp["api_base_url"] = saved.api_base_url;
@@ -1114,6 +1159,10 @@ namespace YingPiBao
             resp["masked_api_key"] = DeepSeekClient.MaskApiKey(saved.api_key);
             resp["model"] = saved.model;
             resp["teacher_name"] = savedTeacher;
+            resp["scan_exe_path"] = savedScanExe;
+            resp["scan_output_dir"] = savedScanDir;
+            resp["scan_exe_exists"] = File.Exists(savedScanExe);
+            resp["scan_dir_exists"] = Directory.Exists(savedScanDir);
             SendJson(response, 200, Json.Serialize(resp));
         }
 
@@ -1281,7 +1330,7 @@ namespace YingPiBao
                     cq.score = q.score >= 0 ? Math.Round(q.score, 2) : 0;
                     cq.prompt_hint = q.prompt_hint == null ? "" : q.prompt_hint.Trim();
                     cq.answer = t == "essay" ? "" : (q.answer == null ? "" : q.answer.Trim());
-                    cq.lines = t == "essay" ? (q.lines >= 1 && q.lines <= 24 ? q.lines : 10) : 0;
+                    cq.lines = t == "essay" ? (q.lines >= 1 && q.lines <= 24 ? q.lines : 6) : 0;
                     cq.custom_width_mm = (t != "choice" && t != "judge" && t != "essay" && q.custom_width_mm > 0)
                         ? Math.Round(Math.Max(15.0, Math.Min(600.0, q.custom_width_mm)), 1)
                         : 0;
@@ -1481,6 +1530,255 @@ namespace YingPiBao
             response.Headers.Add("Cache-Control", "no-store");
             response.ContentLength64 = pdfBytes.Length;
             response.OutputStream.Write(pdfBytes, 0, pdfBytes.Length);
+        }
+
+        private static void HandleScannerStatusGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+
+            AppSettings settings;
+            lock (DataLock)
+            {
+                settings = LoadSettingsUnlocked();
+            }
+
+            string exePath = CanonScanner.ResolveScanExePath(settings);
+            string outputDir = CanonScanner.ResolveScanOutputDir(settings);
+            var recent = CanonScanner.ListFiles(outputDir, 0, 6, false);
+
+            var resp = new Dictionary<string, object>();
+            resp["ok"] = true;
+            resp["exe_path"] = exePath;
+            resp["exe_exists"] = File.Exists(exePath);
+            resp["output_dir"] = outputDir;
+            resp["dir_exists"] = Directory.Exists(outputDir);
+            resp["now_ticks"] = DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture);
+            resp["recent_files"] = recent;
+            SendJson(response, 200, Json.Serialize(resp));
+        }
+
+        private static void HandleScannerStartPost(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+
+            AppSettings settings;
+            lock (DataLock)
+            {
+                settings = LoadSettingsUnlocked();
+            }
+
+            string outputDir = CanonScanner.ResolveScanOutputDir(settings);
+            long listenSinceTicks = DateTime.UtcNow.AddSeconds(-3).Ticks;
+            string exePath;
+            bool alreadyRunning;
+            string err;
+            bool launched = CanonScanner.LaunchOrFocusScanUtility(settings, out exePath, out alreadyRunning, out err);
+
+            var resp = new Dictionary<string, object>();
+            resp["ok"] = launched;
+            resp["already_running"] = alreadyRunning;
+            resp["exe_path"] = exePath;
+            resp["output_dir"] = outputDir;
+            resp["listen_since_ticks"] = listenSinceTicks.ToString(CultureInfo.InvariantCulture);
+            if (!launched) resp["error"] = err;
+            SendJson(response, 200, Json.Serialize(resp));
+        }
+
+        private static void HandleScannerPollGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+
+            string sinceRaw = request.QueryString["since"] ?? "0";
+            long sinceTicks = 0;
+            long.TryParse(sinceRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out sinceTicks);
+
+            AppSettings settings;
+            lock (DataLock)
+            {
+                settings = LoadSettingsUnlocked();
+            }
+
+            string outputDir = CanonScanner.ResolveScanOutputDir(settings);
+            var files = CanonScanner.ListFiles(outputDir, sinceTicks, 12, sinceTicks > 0);
+
+            var resp = new Dictionary<string, object>();
+            resp["ok"] = true;
+            resp["output_dir"] = outputDir;
+            resp["files"] = files;
+            SendJson(response, 200, Json.Serialize(resp));
+        }
+
+        private static void HandleScannerPreviewGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendText(response, 401, "Unauthorized");
+                return;
+            }
+
+            string fileName = request.QueryString["file"] ?? "";
+            AppSettings settings;
+            lock (DataLock)
+            {
+                settings = LoadSettingsUnlocked();
+            }
+
+            string outputDir = CanonScanner.ResolveScanOutputDir(settings);
+            string fullPath;
+            if (!CanonScanner.TryResolveSafeFilePath(outputDir, fileName, out fullPath))
+            {
+                SendText(response, 400, "Invalid file");
+                return;
+            }
+
+            string err;
+            byte[] thumb = CanonScanner.BuildThumbnailJpeg(fullPath, out err);
+            if (thumb == null || thumb.Length == 0)
+            {
+                SendText(response, 404, string.IsNullOrEmpty(err) ? "Preview unavailable" : err);
+                return;
+            }
+
+            response.StatusCode = 200;
+            response.ContentType = "image/jpeg";
+            response.Headers.Add("Cache-Control", "no-store");
+            response.ContentLength64 = thumb.Length;
+            response.OutputStream.Write(thumb, 0, thumb.Length);
+        }
+
+        private static void HandleRecognizeAnswersPost(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+
+            byte[] bodyBytes;
+            bool tooLarge;
+            if (!TryReadBody(request, out bodyBytes, out tooLarge))
+            {
+                SendJson(response, tooLarge ? 413 : 400, "{\"ok\":false,\"error\":\"文件过大（超过 30MB）或请求无效\"}");
+                return;
+            }
+
+            string boundary = ExtractBoundary(request.ContentType);
+            if (string.IsNullOrEmpty(boundary))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"请使用 multipart/form-data 上传扫描件\"}");
+                return;
+            }
+
+            var parts = ParseMultipart(bodyBytes, boundary);
+            string examTitle = "";
+            string sectionsJson = "";
+            string scanFilesJson = "";
+            var uploadedFiles = new List<MultipartPart>();
+
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var p = parts[i];
+                if (p.Name == "exam_title") examTitle = Utf8NoBom.GetString(p.Data).Trim();
+                else if (p.Name == "sections_json") sectionsJson = Utf8NoBom.GetString(p.Data);
+                else if (p.Name == "scan_files_json") scanFilesJson = Utf8NoBom.GetString(p.Data);
+                else if ((p.Name == "files" || p.Name == "file") && p.Data != null && p.Data.Length > 0) uploadedFiles.Add(p);
+            }
+
+            List<ExamSection> sections = null;
+            if (!string.IsNullOrWhiteSpace(sectionsJson))
+            {
+                try
+                {
+                    sections = Json.Deserialize<List<ExamSection>>(sectionsJson);
+                }
+                catch
+                {
+                    SendJson(response, 400, "{\"ok\":false,\"error\":\"题目清单 JSON 格式无效\"}");
+                    return;
+                }
+            }
+            if (sections == null || sections.Count == 0)
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"当前测验没有题目可匹配\"}");
+                return;
+            }
+
+            AppSettings settings;
+            lock (DataLock)
+            {
+                settings = LoadSettingsUnlocked();
+            }
+            string outputDir = CanonScanner.ResolveScanOutputDir(settings);
+
+            var allPages = new List<ScanPageImage>();
+            var pageErrors = new List<string>();
+
+            if (!string.IsNullOrWhiteSpace(scanFilesJson))
+            {
+                List<string> scanNames = null;
+                try { scanNames = Json.Deserialize<List<string>>(scanFilesJson); } catch { }
+                if (scanNames != null)
+                {
+                    for (int i = 0; i < scanNames.Count && allPages.Count < 8; i++)
+                    {
+                        string fname = scanNames[i];
+                        string fullPath;
+                        if (!CanonScanner.TryResolveSafeFilePath(outputDir, fname, out fullPath))
+                        {
+                            pageErrors.Add("无法访问扫描件：" + fname);
+                            continue;
+                        }
+                        try
+                        {
+                            byte[] fbytes = File.ReadAllBytes(fullPath);
+                            string exErr;
+                            var pages = CanonScanner.ExtractPageImages(fname, fbytes, 1800, 8 - allPages.Count, out exErr);
+                            if (pages != null && pages.Count > 0) allPages.AddRange(pages);
+                            else if (!string.IsNullOrEmpty(exErr)) pageErrors.Add(fname + "：" + exErr);
+                        }
+                        catch (Exception ex)
+                        {
+                            pageErrors.Add(fname + " 读取失败：" + ex.Message);
+                        }
+                    }
+                }
+            }
+
+            for (int i = 0; i < uploadedFiles.Count && allPages.Count < 8; i++)
+            {
+                var uf = uploadedFiles[i];
+                string exErr;
+                var pages = CanonScanner.ExtractPageImages(uf.FileName ?? ("upload_" + (i + 1)), uf.Data, 1800, 8 - allPages.Count, out exErr);
+                if (pages != null && pages.Count > 0) allPages.AddRange(pages);
+                else if (!string.IsNullOrEmpty(exErr)) pageErrors.Add((uf.FileName ?? "文件") + "：" + exErr);
+            }
+
+            if (allPages.Count == 0)
+            {
+                string errMsg = pageErrors.Count > 0 ? string.Join("；", pageErrors.ToArray()) : "请先扫描或选择教师手写答案文件。";
+                SendJson(response, 200, Json.Serialize(new RecognizeAnswersResult { ok = false, error = errMsg }));
+                return;
+            }
+
+            var recRes = DeepSeekClient.RecognizeHandwrittenAnswers(settings, examTitle, sections, allPages);
+            SendJson(response, 200, Json.Serialize(recRes));
         }
 
         private static void HandleDeleteExamPost(HttpListenerRequest request, HttpListenerResponse response)
@@ -1898,7 +2196,7 @@ namespace YingPiBao
                 "<title>英批宝 - " + HtmlEncode(title) + "</title>" +
                 "<link rel=\"icon\" href=\"/favicon.ico\" />" +
                 "<link rel=\"icon\" type=\"image/png\" href=\"/icon.png\" />" +
-                "<link rel=\"stylesheet\" href=\"/static/style.css?v=7\" />" +
+                "<link rel=\"stylesheet\" href=\"/static/style.css?v=8\" />" +
                 "</head><body>" +
                 "<header class=\"topbar\"><div class=\"topbar-inner\">" +
                 "<a class=\"brand\" href=\"/\"><img src=\"/icon.png\" alt=\"英批宝图标\" /><span class=\"brand-name\">英批宝</span></a>" +
