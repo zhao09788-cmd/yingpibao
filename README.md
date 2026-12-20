@@ -4,7 +4,13 @@
 
 ## 版本记录
 
-### v10.2（当前）
+### v10.3（当前）
+- **每 5 分钟断连检测与自动恢复看门狗（`src/Watchdog.cs` + `install_watchdog.ps1`）**：
+  - 零窗口闪烁（`/target:winexe`）独立进程 `YingPiBaoWatchdog.exe`，每 5 分钟通过 Windows 计划任务静默巡检本地服务（`7666` / `8666`）、内网穿透 Windows 服务（默认 `Cloudflared`）以及公网健康接口（配置在本地 `data/watchdog.json`，不纳入仓库）。
+  - 检测到异常时自动执行分级自愈：本地服务掉线自动重启 `YingPiBao.exe`，隧道服务停止自动启动，公网断连自动重启隧道服务并复检，仍未恢复则联动重启 `YingPiBao.exe` 与隧道服务。
+  - 状态与日志持久化至本地 `data/watchdog_status.json` 与 `data/watchdog.log`（超过 2MB 自动截断），支持 `-Uninstall` 一键卸载计划任务。
+
+### v10.2
 - **手机扫描端（`7666`）改用账号密码登录（取消配对码）**：
   - 移除 6 位配对码及二维码 `?pair=` 免密 token 登录；扫码或访问 `https://<局域网IP>:7666` 后，直接输入英批宝账号密码登录（复用本地 PBKDF2 密码哈希校验，无需上传 `.key` 文件），登录成功后自动记住登录状态（90 天 `HttpOnly` Cookie）。
   - 同步移除电脑端首页与测验页扫码弹窗中的「手动配对码」区域，二维码改为直达纯 HTTPS 地址。

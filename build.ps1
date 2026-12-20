@@ -11,6 +11,12 @@ try {
         throw "Compilation failed with exit code $LASTEXITCODE"
     }
     Write-Output "Build succeeded: $(Join-Path $root 'YingPiBao.exe')"
+
+    & $csc /nologo /optimize+ /utf8output /target:winexe /r:System.Web.Extensions.dll /r:System.ServiceProcess.dll /win32icon:assets\icons\yingpibao.ico /out:YingPiBaoWatchdog.exe src\Watchdog.cs
+    if ($LASTEXITCODE -ne 0) {
+        throw "Watchdog compilation failed with exit code $LASTEXITCODE"
+    }
+    Write-Output "Build succeeded: $(Join-Path $root 'YingPiBaoWatchdog.exe')"
 }
 finally {
     Pop-Location
