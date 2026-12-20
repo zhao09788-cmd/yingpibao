@@ -1144,7 +1144,11 @@
             html += '<div style="font-size:12.5px; color:var(--coral);">' + esc(r.subjective_error || "AI 批改失败") + ' <button type="button" class="btn btn-outline btn-sm" data-retry-id="' + esc(r.id) + '" style="margin-left:6px;">重试</button></div>';
           }
 
-          html += '<div style="display:flex; justify-content:flex-end;"><button type="button" class="btn btn-outline btn-sm" data-edit-id="' + esc(r.id) + '">查看原图 / 改成绩</button></div>';
+          html += '<div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">';
+          if (r.has_hd_img) {
+            html += '<a class="btn btn-outline btn-sm" href="/api/scan/image?exam_id=' + encodeURIComponent(r.exam_id) + '&id=' + encodeURIComponent(r.id) + '&part=hd&download=1" style="text-decoration:none;">下载高清卡</a>';
+          }
+          html += '<button type="button" class="btn btn-outline btn-sm" data-edit-id="' + esc(r.id) + '">查看原图 / 改成绩</button></div>';
           html += '</div>';
         }
 
@@ -1244,13 +1248,19 @@
           '<div><label class="field-label">姓名</label><input type="text" class="text-input" id="ed-name" value="' + esc(editingRec.student_name) + '" /></div>' +
           '</div>';
 
-        if (editingRec.has_subjective_img || editingRec.has_header_img) {
-          html += '<details><summary style="font-size:13px; font-weight:700; color:var(--blue); cursor:pointer;">展开查看扫描原图（页眉 / 填空作文）</summary><div style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">';
-          if (editingRec.has_header_img) {
-            html += '<img class="crop-preview" src="/api/scan/image?exam_id=' + encodeURIComponent(editingRec.exam_id) + '&id=' + encodeURIComponent(editingRec.id) + '&part=hdr" alt="页眉" />';
-          }
-          if (editingRec.has_subjective_img) {
-            html += '<img class="crop-preview" src="/api/scan/image?exam_id=' + encodeURIComponent(editingRec.exam_id) + '&id=' + encodeURIComponent(editingRec.id) + '&part=sub" alt="填空作文" />';
+        if (editingRec.has_hd_img || editingRec.has_subjective_img || editingRec.has_header_img) {
+          html += '<details><summary style="font-size:13px; font-weight:700; color:var(--blue); cursor:pointer;">展开查看扫描原图（智能高清整页 / 裁图）</summary><div style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">';
+          if (editingRec.has_hd_img) {
+            var hdUrl = '/api/scan/image?exam_id=' + encodeURIComponent(editingRec.exam_id) + '&id=' + encodeURIComponent(editingRec.id) + '&part=hd';
+            html += '<div style="display:flex; justify-content:space-between; align-items:center;"><span style="font-size:12px; font-weight:700; color:var(--teal);">智能高清整页答题卡</span><a class="btn btn-outline btn-sm" href="' + hdUrl + '&download=1" style="text-decoration:none;">下载高清图</a></div>';
+            html += '<a href="' + hdUrl + '" target="_blank"><img class="crop-preview" src="' + hdUrl + '" alt="智能高清答题卡" /></a>';
+          } else {
+            if (editingRec.has_header_img) {
+              html += '<img class="crop-preview" src="/api/scan/image?exam_id=' + encodeURIComponent(editingRec.exam_id) + '&id=' + encodeURIComponent(editingRec.id) + '&part=hdr" alt="页眉" />';
+            }
+            if (editingRec.has_subjective_img) {
+              html += '<img class="crop-preview" src="/api/scan/image?exam_id=' + encodeURIComponent(editingRec.exam_id) + '&id=' + encodeURIComponent(editingRec.id) + '&part=sub" alt="填空作文" />';
+            }
           }
           html += '</div></details>';
         }

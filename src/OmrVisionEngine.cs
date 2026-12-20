@@ -78,6 +78,7 @@ namespace YingPiBao
         public List<OmrQuestionResult> questions { get; set; }
         public byte[] header_jpeg { get; set; }
         public byte[] subjective_jpeg { get; set; }
+        public byte[] hd_sheet_jpeg { get; set; }
         public double align_dx_px { get; set; }
         public double align_dy_px { get; set; }
         public string fingerprint { get; set; }
@@ -268,9 +269,22 @@ namespace YingPiBao
                 // Warp OMR block grayscale image
                 byte[] canonGray = WarpGrayBilinear(gray, w, h, H, 0.0, 0.0, CanonWidthPx, canonHeightPx, 1.0);
 
-                // Also crop Header & Subjective regions from original color image for DeepSeek grading
-                result.header_jpeg = WarpColorRegionJpeg(srcBmp, H, -20.0, -260.0, 1860.0, 260.0, 1100, 84L);
-                result.subjective_jpeg = WarpColorRegionJpeg(srcBmp, H, -40.0, canonHeightPx + 10.0, 1900.0, 1780.0, 1600, 86L);
+                // Generate CamScanner-style "Smart HD" rectified full-page A4 sheet (1680x2376) + enhanced crops
+                string sheetTitle = (exam != null && !string.IsNullOrWhiteSpace(exam.sheet_title))
+                    ? exam.sheet_title.Trim()
+                    : ((exam != null && !string.IsNullOrWhiteSpace(exam.title)) ? exam.title.Trim() : "");
+                double yFrameMm = sheetTitle.Length > 18 ? 37.5 : 29.5;
+                byte[] hdFull;
+                byte[] hdHeader;
+                byte[] hdSub;
+                GenerateSmartHdA4Sheet(srcBmp, H, yFrameMm, frameHMm, out hdFull, out hdHeader, out hdSub);
+                result.hd_sheet_jpeg = hdFull;
+                result.header_jpeg = (hdHeader != null && hdHeader.Length > 0)
+                    ? hdHeader
+                    : WarpColorRegionJpeg(srcBmp, H, -20.0, -260.0, 1860.0, 260.0, 1100, 84L);
+                result.subjective_jpeg = (hdSub != null && hdSub.Length > 0)
+                    ? hdSub
+                    : WarpColorRegionJpeg(srcBmp, H, -40.0, canonHeightPx + 10.0, 1900.0, 1780.0, 1600, 86L);
 
                 // Calibrate internal Student ID divider lines to absorb tiny print scale/offset
                 int dxPx;
@@ -1118,6 +1132,460 @@ namespace YingPiBao
                 }
             }
             return dst;
+        }
+
+        private static void GenerateSmartHdA4Sheet(
+            Bitmap srcBmp,
+            double[] H,
+            double yFrameMm,
+            double frameHMm,
+            out byte[] hdFullJpeg,
+            out byte[] hdHeaderJpeg,
+            out byte[] hdSubjectiveJpeg)
+        {
+            hdFullJpeg = null;
+            hdHeaderJpeg = null;
+            hdSubjectiveJpeg = null;
+
+            try
+            {
+                const int hdW = 1680; // 210 mm * 8 px/mm
+                const int hdH = 2376; // 297 mm * 8 px/mm
+                const double hdPxPerMm = 8.0;
+
+                int sw = srcBmp.Width;
+                int sh = srcBmp.Height;
+                BitmapData sbd = srcBmp.LockBits(new Rectangle(0, 0, sw, sh), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+                int sStride = sbd.Stride;
+                byte[] sBuf = new byte[sStride * sh];
+                Marshal.Copy(sbd.Scan0, sBuf, 0, sBuf.Length);
+                srcBmp.UnlockBits(sbd);
+
+                byte[] dBgr = new byte[hdW * hdH * 3];
+                bool[] inBounds = new bool[hdW * hdH];
+                int maxValidRow = -1;
+
+                // Bilinear perspective warp of entire 210x297 mm A4 page
+                // Canonical OMR frame origin (0,0) corresponds to (14 mm, yFrameMm) on A4
+                double scaleToCanon = PxPerMm / hdPxPerMm; // 1.25
+                double uStart = -14.0 * PxPerMm;
+                double vStart = -yFrameMm * PxPerMm;
+
+                for (int dy = 0; dy < hdH; dy++)
+                {
+                    double v = vStart + dy * scaleToCanon;
+                    int rowPx = dy * hdW;
+                    bool rowHit = false;
+                    for (int dx = 0; dx < hdW; dx++)
+                    {
+                        double u = uStart + dx * scaleToCanon;
+                        double denom = H[6] * u + H[7] * v + H[8];
+                        int di = (rowPx + dx) * 3;
+                        if (Math.Abs(denom) < 1e-9)
+                        {
+                            dBgr[di] = 255; dBgr[di + 1] = 255; dBgr[di + 2] = 255;
+                            continue;
+                        }
+                        double sx = (H[0] * u + H[1] * v + H[2]) / denom;
+                        double sy = (H[3] * u + H[4] * v + H[5]) / denom;
+                        if (sx < 0 || sy < 0 || sx >= sw - 1.001 || sy >= sh - 1.001)
+                        {
+                            dBgr[di] = 255; dBgr[di + 1] = 255; dBgr[di + 2] = 255;
+                            continue;
+                        }
+
+                        int x0 = (int)sx;
+                        int y0 = (int)sy;
+                        double fx = sx - x0;
+                        double fy = sy - y0;
+                        double w00 = (1.0 - fx) * (1.0 - fy);
+                        double w10 = fx * (1.0 - fy);
+                        double w01 = (1.0 - fx) * fy;
+                        double w11 = fx * fy;
+
+                        int i00 = y0 * sStride + x0 * 3;
+                        int i10 = i00 + 3;
+                        int i01 = i00 + sStride;
+                        int i11 = i01 + 3;
+
+                        dBgr[di]     = (byte)Clamp((int)(sBuf[i00] * w00 + sBuf[i10] * w10 + sBuf[i01] * w01 + sBuf[i11] * w11 + 0.5), 0, 255);
+                        dBgr[di + 1] = (byte)Clamp((int)(sBuf[i00 + 1] * w00 + sBuf[i10 + 1] * w10 + sBuf[i01 + 1] * w01 + sBuf[i11 + 1] * w11 + 0.5), 0, 255);
+                        dBgr[di + 2] = (byte)Clamp((int)(sBuf[i00 + 2] * w00 + sBuf[i10 + 2] * w10 + sBuf[i01 + 2] * w01 + sBuf[i11 + 2] * w11 + 0.5), 0, 255);
+                        inBounds[rowPx + dx] = true;
+                        rowHit = true;
+                    }
+                    if (rowHit) maxValidRow = dy;
+                }
+
+                // Apply CamScanner-style "Smart HD" lighting normalization, whitening & crisp sharpening
+                ApplySmartHdFilter(dBgr, inBounds, hdW, hdH);
+
+                // Encode full-page Smart HD A4 sheet (quality 90)
+                using (var fullBmp = new Bitmap(hdW, hdH, PixelFormat.Format24bppRgb))
+                {
+                    CopyBgrToBitmap(dBgr, hdW, hdH, fullBmp);
+                    hdFullJpeg = EncodeJpeg(fullBmp, 90L);
+
+                    // Also extract clean Smart HD crops for DeepSeek subjective grading
+                    int hdrY0 = Clamp((int)Math.Floor(Math.Max(0.0, yFrameMm - 24.0) * hdPxPerMm), 0, hdH - 1);
+                    int hdrY1 = Clamp((int)Math.Ceiling(yFrameMm * hdPxPerMm), hdrY0 + 1, hdH);
+                    hdHeaderJpeg = CropBitmapScaledJpeg(fullBmp, 0, hdrY0, hdW, hdrY1 - hdrY0, 1100, 86L);
+
+                    int subY0 = Clamp((int)Math.Floor((yFrameMm + frameHMm + 1.5) * hdPxPerMm), 0, hdH - 1);
+                    int subY1 = maxValidRow > subY0 + 40 ? Math.Min(hdH, maxValidRow + 1) : hdH;
+                    if (subY1 > subY0 + 40)
+                    {
+                        hdSubjectiveJpeg = CropBitmapScaledJpeg(fullBmp, 0, subY0, hdW, subY1 - subY0, 1600, 88L);
+                    }
+                }
+            }
+            catch
+            {
+                // Non-fatal fallback handled by caller
+            }
+        }
+
+        private static void ApplySmartHdFilter(byte[] bgr, bool[] inBounds, int w, int h)
+        {
+            // 1. Downsample by 8x (210x297 = 1 px/mm) to estimate local paper background color & shadow map
+            int ds = 8;
+            int bw = (w + ds - 1) / ds;
+            int bh = (h + ds - 1) / ds;
+            byte[] bgB = new byte[bw * bh];
+            byte[] bgG = new byte[bw * bh];
+            byte[] bgR = new byte[bw * bh];
+            bool[] bgValid = new bool[bw * bh];
+
+            for (int by = 0; by < bh; by++)
+            {
+                int y0 = by * ds;
+                int y1 = Math.Min(h, y0 + ds);
+                for (int bx = 0; bx < bw; bx++)
+                {
+                    int x0 = bx * ds;
+                    int x1 = Math.Min(w, x0 + ds);
+                    int bestLum = -1;
+                    byte pb = 255, pg = 255, pr = 255;
+                    int hit = 0;
+
+                    for (int y = y0; y < y1; y += 2)
+                    {
+                        int rOff = y * w;
+                        for (int x = x0; x < x1; x += 2)
+                        {
+                            int pIdx = rOff + x;
+                            if (!inBounds[pIdx]) continue;
+                            hit++;
+                            int di = pIdx * 3;
+                            int lum = (bgr[di + 2] * 77 + bgr[di + 1] * 150 + bgr[di] * 29) >> 8;
+                            if (lum > bestLum)
+                            {
+                                bestLum = lum;
+                                pb = bgr[di];
+                                pg = bgr[di + 1];
+                                pr = bgr[di + 2];
+                            }
+                        }
+                    }
+
+                    int bi = by * bw + bx;
+                    if (hit > 0)
+                    {
+                        bgB[bi] = pb;
+                        bgG[bi] = pg;
+                        bgR[bi] = pr;
+                        bgValid[bi] = true;
+                    }
+                    else
+                    {
+                        bgB[bi] = 255; bgG[bi] = 255; bgR[bi] = 255;
+                    }
+                }
+            }
+
+            // Propagate valid background cells into out-of-bounds border cells (eliminates gray edge smudges on tilted pages!)
+            for (int pass = 0; pass < 3; pass++)
+            {
+                for (int by = 0; by < bh; by++)
+                {
+                    int rOff = by * bw;
+                    for (int bx = 1; bx < bw; bx++)
+                    {
+                        int i = rOff + bx;
+                        if (!bgValid[i] && bgValid[i - 1])
+                        {
+                            bgB[i] = bgB[i - 1]; bgG[i] = bgG[i - 1]; bgR[i] = bgR[i - 1]; bgValid[i] = true;
+                        }
+                    }
+                    for (int bx = bw - 2; bx >= 0; bx--)
+                    {
+                        int i = rOff + bx;
+                        if (!bgValid[i] && bgValid[i + 1])
+                        {
+                            bgB[i] = bgB[i + 1]; bgG[i] = bgG[i + 1]; bgR[i] = bgR[i + 1]; bgValid[i] = true;
+                        }
+                    }
+                }
+                for (int bx = 0; bx < bw; bx++)
+                {
+                    for (int by = 1; by < bh; by++)
+                    {
+                        int i = by * bw + bx;
+                        int p = (by - 1) * bw + bx;
+                        if (!bgValid[i] && bgValid[p])
+                        {
+                            bgB[i] = bgB[p]; bgG[i] = bgG[p]; bgR[i] = bgR[p]; bgValid[i] = true;
+                        }
+                    }
+                    for (int by = bh - 2; by >= 0; by--)
+                    {
+                        int i = by * bw + bx;
+                        int p = (by + 1) * bw + bx;
+                        if (!bgValid[i] && bgValid[p])
+                        {
+                            bgB[i] = bgB[p]; bgG[i] = bgG[p]; bgR[i] = bgR[p]; bgValid[i] = true;
+                        }
+                    }
+                }
+            }
+
+            // Fill any remaining invalid cells from global paper average
+            int sumB = 0, sumG = 0, sumR = 0, vCnt = 0;
+            for (int i = 0; i < bgValid.Length; i++)
+            {
+                if (bgValid[i]) { sumB += bgB[i]; sumG += bgG[i]; sumR += bgR[i]; vCnt++; }
+            }
+            byte fbB = vCnt > 0 ? (byte)(sumB / vCnt) : (byte)245;
+            byte fbG = vCnt > 0 ? (byte)(sumG / vCnt) : (byte)245;
+            byte fbR = vCnt > 0 ? (byte)(sumR / vCnt) : (byte)245;
+            for (int i = 0; i < bgValid.Length; i++)
+            {
+                if (!bgValid[i]) { bgB[i] = fbB; bgG[i] = fbG; bgR[i] = fbR; }
+            }
+
+            // 2. Separable max dilation (radius 8 = 17x17 mm) removes text/lines/pencil from background estimate
+            bgB = SeparableBoxBlur(SeparableMaxFilter(bgB, bw, bh, 8), bw, bh, 4);
+            bgG = SeparableBoxBlur(SeparableMaxFilter(bgG, bw, bh, 8), bw, bh, 4);
+            bgR = SeparableBoxBlur(SeparableMaxFilter(bgR, bw, bh, 8), bw, bh, 4);
+
+            // Precompute ink-deepening gamma LUT (makes light pencil & printed lines crisp while whitening near-white paper)
+            byte[] gammaLut = new byte[256];
+            for (int i = 0; i < 256; i++)
+            {
+                if (i >= 232)
+                {
+                    gammaLut[i] = 255;
+                }
+                else
+                {
+                    double norm = i / 232.0;
+                    gammaLut[i] = (byte)Clamp((int)Math.Round(Math.Pow(norm, 1.38) * 255.0), 0, 255);
+                }
+            }
+
+            // 3. Divide by local illumination map (removes yellow tint & shadows while preserving colored pen strokes!)
+            for (int y = 0; y < h; y++)
+            {
+                double fy = (double)y / ds - 0.5;
+                int y0 = Clamp((int)Math.Floor(fy), 0, bh - 1);
+                int y1 = Math.Min(bh - 1, y0 + 1);
+                double wy = Math.Max(0.0, Math.Min(1.0, fy - y0));
+                int br0 = y0 * bw;
+                int br1 = y1 * bw;
+                int rOff = y * w;
+
+                for (int x = 0; x < w; x++)
+                {
+                    int pIdx = rOff + x;
+                    int di = pIdx * 3;
+                    if (!inBounds[pIdx])
+                    {
+                        bgr[di] = 255; bgr[di + 1] = 255; bgr[di + 2] = 255;
+                        continue;
+                    }
+
+                    double fx = (double)x / ds - 0.5;
+                    int x0 = Clamp((int)Math.Floor(fx), 0, bw - 1);
+                    int x1 = Math.Min(bw - 1, x0 + 1);
+                    double wx = Math.Max(0.0, Math.Min(1.0, fx - x0));
+
+                    double w00 = (1.0 - wx) * (1.0 - wy);
+                    double w10 = wx * (1.0 - wy);
+                    double w01 = (1.0 - wx) * wy;
+                    double w11 = wx * wy;
+
+                    double lB = bgB[br0 + x0] * w00 + bgB[br0 + x1] * w10 + bgB[br1 + x0] * w01 + bgB[br1 + x1] * w11;
+                    double lG = bgG[br0 + x0] * w00 + bgG[br0 + x1] * w10 + bgG[br1 + x0] * w01 + bgG[br1 + x1] * w11;
+                    double lR = bgR[br0 + x0] * w00 + bgR[br0 + x1] * w10 + bgR[br1 + x0] * w01 + bgR[br1 + x1] * w11;
+
+                    if (lB < 45.0) lB = 45.0;
+                    if (lG < 45.0) lG = 45.0;
+                    if (lR < 45.0) lR = 45.0;
+
+                    int nb = Clamp((int)(bgr[di] * 255.0 / lB + 0.5), 0, 255);
+                    int ng = Clamp((int)(bgr[di + 1] * 255.0 / lG + 0.5), 0, 255);
+                    int nr = Clamp((int)(bgr[di + 2] * 255.0 / lR + 0.5), 0, 255);
+
+                    int maxC = Math.Max(nr, Math.Max(ng, nb));
+                    int minC = Math.Min(nr, Math.Min(ng, nb));
+                    int lum = (nr * 77 + ng * 150 + nb * 29) >> 8;
+
+                    if (lum >= 218 && (maxC - minC) < 28)
+                    {
+                        // Clean pure-white paper background
+                        bgr[di] = 255; bgr[di + 1] = 255; bgr[di + 2] = 255;
+                    }
+                    else
+                    {
+                        // Deepen stroke contrast while preserving red/blue/green pen hue
+                        if (lum > 0)
+                        {
+                            double scale = (double)gammaLut[lum] / lum;
+                            bgr[di]     = (byte)Clamp((int)(nb * scale + 0.5), 0, 255);
+                            bgr[di + 1] = (byte)Clamp((int)(ng * scale + 0.5), 0, 255);
+                            bgr[di + 2] = (byte)Clamp((int)(nr * scale + 0.5), 0, 255);
+                        }
+                        else
+                        {
+                            bgr[di] = 0; bgr[di + 1] = 0; bgr[di + 2] = 0;
+                        }
+                    }
+                }
+            }
+
+            // 4. Lightweight 3x3 Unsharp Mask on interior pixels for crisp scanner-like edges
+            byte[] copy = new byte[bgr.Length];
+            Buffer.BlockCopy(bgr, 0, copy, 0, bgr.Length);
+            int rowBytes = w * 3;
+            for (int y = 1; y < h - 1; y++)
+            {
+                int rOff = y * rowBytes;
+                int pOff = y * w;
+                for (int x = 1; x < w - 1; x++)
+                {
+                    if (!inBounds[pOff + x]) continue;
+                    int idx = rOff + x * 3;
+                    for (int c = 0; c < 3; c++)
+                    {
+                        int center = copy[idx + c];
+                        int blur = (copy[idx + c - 3] + copy[idx + c + 3] + copy[idx + c - rowBytes] + copy[idx + c + rowBytes] + center * 4) >> 3;
+                        int sharp = center + ((center - blur) * 9 >> 4); // ~0.56 strength
+                        bgr[idx + c] = (byte)Clamp(sharp, 0, 255);
+                    }
+                }
+            }
+        }
+
+        private static byte[] SeparableMaxFilter(byte[] src, int w, int h, int radius)
+        {
+            byte[] tmp = new byte[w * h];
+            byte[] dst = new byte[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                int rOff = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    int x0 = Math.Max(0, x - radius);
+                    int x1 = Math.Min(w - 1, x + radius);
+                    byte m = 0;
+                    for (int k = x0; k <= x1; k++)
+                    {
+                        byte v = src[rOff + k];
+                        if (v > m) m = v;
+                    }
+                    tmp[rOff + x] = m;
+                }
+            }
+            for (int y = 0; y < h; y++)
+            {
+                int y0 = Math.Max(0, y - radius);
+                int y1 = Math.Min(h - 1, y + radius);
+                int rOff = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    byte m = 0;
+                    for (int k = y0; k <= y1; k++)
+                    {
+                        byte v = tmp[k * w + x];
+                        if (v > m) m = v;
+                    }
+                    dst[rOff + x] = m;
+                }
+            }
+            return dst;
+        }
+
+        private static byte[] SeparableBoxBlur(byte[] src, int w, int h, int radius)
+        {
+            byte[] tmp = new byte[w * h];
+            byte[] dst = new byte[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                int rOff = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    int x0 = Math.Max(0, x - radius);
+                    int x1 = Math.Min(w - 1, x + radius);
+                    int sum = 0;
+                    for (int k = x0; k <= x1; k++) sum += src[rOff + k];
+                    tmp[rOff + x] = (byte)(sum / (x1 - x0 + 1));
+                }
+            }
+            for (int y = 0; y < h; y++)
+            {
+                int y0 = Math.Max(0, y - radius);
+                int y1 = Math.Min(h - 1, y + radius);
+                int rOff = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    int sum = 0;
+                    for (int k = y0; k <= y1; k++) sum += tmp[k * w + x];
+                    dst[rOff + x] = (byte)(sum / (y1 - y0 + 1));
+                }
+            }
+            return dst;
+        }
+
+        private static void CopyBgrToBitmap(byte[] bgr, int w, int h, Bitmap bmp)
+        {
+            BitmapData bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
+            try
+            {
+                int rowBytes = w * 3;
+                for (int y = 0; y < h; y++)
+                {
+                    IntPtr ptr = new IntPtr(bd.Scan0.ToInt64() + (long)y * bd.Stride);
+                    Marshal.Copy(bgr, y * rowBytes, ptr, rowBytes);
+                }
+            }
+            finally
+            {
+                bmp.UnlockBits(bd);
+            }
+        }
+
+        private static byte[] CropBitmapScaledJpeg(Bitmap src, int x, int y, int w, int h, int maxDimPx, long quality)
+        {
+            if (w <= 0 || h <= 0) return null;
+            int dstW = w;
+            int dstH = h;
+            int maxSide = Math.Max(w, h);
+            if (maxSide > maxDimPx)
+            {
+                double sc = (double)maxDimPx / maxSide;
+                dstW = Math.Max(1, (int)Math.Round(w * sc));
+                dstH = Math.Max(1, (int)Math.Round(h * sc));
+            }
+            using (var outBmp = new Bitmap(dstW, dstH, PixelFormat.Format24bppRgb))
+            {
+                using (var g = Graphics.FromImage(outBmp))
+                {
+                    g.Clear(Color.White);
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.DrawImage(src, new Rectangle(0, 0, dstW, dstH), new Rectangle(x, y, w, h), GraphicsUnit.Pixel);
+                }
+                return EncodeJpeg(outBmp, quality);
+            }
         }
 
         private static byte[] WarpColorRegionJpeg(Bitmap srcBmp, double[] H, double regionX, double regionY, double regionW, double regionH, int maxDimPx, long quality)

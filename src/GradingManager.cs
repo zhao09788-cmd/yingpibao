@@ -92,6 +92,7 @@ namespace YingPiBao
         public List<GradeEssayItem> essay_items { get; set; }
         public bool has_header_img { get; set; }
         public bool has_subjective_img { get; set; }
+        public bool has_hd_img { get; set; }
 
         public StudentGradeRecord()
         {
@@ -470,6 +471,12 @@ namespace YingPiBao
                     File.WriteAllBytes(subPath, omr.subjective_jpeg);
                     rec.has_subjective_img = true;
                 }
+                if (omr != null && omr.hd_sheet_jpeg != null && omr.hd_sheet_jpeg.Length > 0)
+                {
+                    string hdPath = Path.Combine(examImgDir, SanitizePathSeg(rec.id) + "_hd.jpg");
+                    File.WriteAllBytes(hdPath, omr.hd_sheet_jpeg);
+                    rec.has_hd_img = true;
+                }
 
                 all.Add(rec);
                 SaveAllUnlocked(all);
@@ -787,8 +794,10 @@ namespace YingPiBao
                 {
                     string hdr = GetImagePath(examId, recordId, "hdr");
                     string sub = GetImagePath(examId, recordId, "sub");
+                    string hd = GetImagePath(examId, recordId, "hd");
                     if (hdr != null && File.Exists(hdr)) File.Delete(hdr);
                     if (sub != null && File.Exists(sub)) File.Delete(sub);
+                    if (hd != null && File.Exists(hd)) File.Delete(hd);
                 }
                 catch { }
                 return true;
@@ -800,11 +809,58 @@ namespace YingPiBao
             if (string.IsNullOrWhiteSpace(examId) || string.IsNullOrWhiteSpace(recordId)) return null;
             string safeExam = SanitizePathSeg(examId);
             string safeRec = SanitizePathSeg(recordId);
-            string suffix = string.Equals(part, "hdr", StringComparison.OrdinalIgnoreCase) ? "_hdr.jpg" : "_sub.jpg";
+            string suffix = "_sub.jpg";
+            if (string.Equals(part, "hdr", StringComparison.OrdinalIgnoreCase)) suffix = "_hdr.jpg";
+            else if (string.Equals(part, "hd", StringComparison.OrdinalIgnoreCase)) suffix = "_hd.jpg";
             string full = Path.GetFullPath(Path.Combine(_imagesRoot, safeExam, safeRec + suffix));
             string root = Path.GetFullPath(_imagesRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return null;
             return full;
+        }
+
+        public static byte[] BuildHdZipForExam(string examId, out string examTitle, out int fileCount)
+        {
+            examTitle = "高清答题卡";
+            fileCount = 0;
+            if (string.IsNullOrWhiteSpace(examId)) return null;
+
+            var recs = ListRecords(examId, "");
+            if (recs.Count > 0 && !string.IsNullOrWhiteSpace(recs[0].exam_title))
+            {
+                examTitle = recs[0].exam_title.Trim();
+            }
+
+            using (var ms = new MemoryStream())
+            {
+                using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true))
+                {
+                    var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    for (int i = 0; i < recs.Count; i++)
+                    {
+                        var r = recs[i];
+                        string hdPath = GetImagePath(r.exam_id, r.id, "hd");
+                        if (hdPath == null || !File.Exists(hdPath)) continue;
+
+                        string safeNo = Regex.Replace(r.student_no ?? "000", @"[\\/:*?""<>|\r\n]", "_");
+                        string safeName = Regex.Replace(r.student_name ?? "学生", @"[\\/:*?""<>|\r\n]", "_");
+                        string entryName = r.scan_seq.ToString("D2") + "_" + safeNo + "_" + safeName + ".jpg";
+                        if (usedNames.Contains(entryName))
+                        {
+                            entryName = r.scan_seq.ToString("D2") + "_" + safeNo + "_" + safeName + "_" + (i + 1) + ".jpg";
+                        }
+                        usedNames.Add(entryName);
+
+                        var entry = zip.CreateEntry(entryName, System.IO.Compression.CompressionLevel.Fastest);
+                        byte[] imgBytes = File.ReadAllBytes(hdPath);
+                        using (var es = entry.Open())
+                        {
+                            es.Write(imgBytes, 0, imgBytes.Length);
+                        }
+                        fileCount++;
+                    }
+                }
+                return ms.ToArray();
+            }
         }
 
         public static int RetryFailedForExam(string examId, string singleRecordId)

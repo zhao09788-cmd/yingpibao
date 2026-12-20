@@ -720,6 +720,10 @@ namespace YingPiBao
             {
                 HandleImageGet(query, write);
             }
+            else if (method == "GET" && path == "/api/scan/hd-zip")
+            {
+                HandleHdZipGet(query, write);
+            }
             else
             {
                 write(404, "Not Found", "text/plain; charset=utf-8", Utf8NoBom.GetBytes("Not Found"), null);
@@ -1084,6 +1088,7 @@ namespace YingPiBao
             string examId = query.ContainsKey("exam_id") ? query["exam_id"] : "";
             string id = query.ContainsKey("id") ? query["id"] : "";
             string part = query.ContainsKey("part") ? query["part"] : "sub";
+            bool isDownload = query.ContainsKey("download") && query["download"] == "1";
             string path = GradingManager.GetImagePath(examId, id, part);
             if (path == null || !File.Exists(path))
             {
@@ -1091,7 +1096,39 @@ namespace YingPiBao
                 return;
             }
             byte[] bytes = File.ReadAllBytes(path);
-            write(200, "OK", "image/jpeg", bytes, new string[] { "Cache-Control: no-store" });
+            var headers = new List<string> { "Cache-Control: no-store" };
+            if (isDownload)
+            {
+                string dlName = "answer_sheet.jpg";
+                var rec = GradingManager.GetRecord(id);
+                if (rec != null)
+                {
+                    string tag = string.Equals(part, "hd", StringComparison.OrdinalIgnoreCase) ? "高清答题卡" : (string.Equals(part, "hdr", StringComparison.OrdinalIgnoreCase) ? "页眉" : "主观题");
+                    dlName = (rec.student_no ?? "") + "-" + (rec.student_name ?? "学生") + "-" + tag + ".jpg";
+                }
+                string encoded = Uri.EscapeDataString(dlName);
+                headers.Add("Content-Disposition: attachment; filename=\"hd_sheet.jpg\"; filename*=UTF-8''" + encoded);
+            }
+            write(200, "OK", "image/jpeg", bytes, headers.ToArray());
+        }
+
+        private static void HandleHdZipGet(Dictionary<string, string> query, RawResponseWriter write)
+        {
+            string examId = query.ContainsKey("exam_id") ? query["exam_id"] : "";
+            string examTitle;
+            int fileCount;
+            byte[] zipBytes = GradingManager.BuildHdZipForExam(examId, out examTitle, out fileCount);
+            if (zipBytes == null || fileCount == 0)
+            {
+                SendJson(write, 404, "{\"ok\":false,\"error\":\"当前测验暂无已保存的高清答题卡图片\"}");
+                return;
+            }
+            string encoded = Uri.EscapeDataString(examTitle + "-高清答题卡.zip");
+            write(200, "OK", "application/zip", zipBytes, new string[]
+            {
+                "Cache-Control: no-store",
+                "Content-Disposition: attachment; filename=\"hd_sheets.zip\"; filename*=UTF-8''" + encoded
+            });
         }
 
         private static bool IsAuthorized(RawHttpRequest req)

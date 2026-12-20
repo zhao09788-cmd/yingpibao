@@ -372,6 +372,7 @@
                 '<a class="btn-primary btn-sm" href="/api/exams/pdf?id=' + encodeURIComponent(ex.id) + '" target="_blank">预览矢量 PDF</a>' +
                 '<a class="btn-outline btn-sm" href="/api/exams/pdf?id=' + encodeURIComponent(ex.id) + '&download=1">下载答题卡</a>' +
                 '<button type="button" class="btn-outline btn-sm" data-sheet-id="' + escapeHtml(ex.id) + '">编辑答题卡</button>' +
+                '<button type="button" class="btn-outline btn-sm" data-hd-id="' + escapeHtml(ex.id) + '" data-hd-title="' + escapeHtml(ex.title) + '">高清答题卡存档</button>' +
                 '<button type="button" class="btn-outline btn-sm" data-edit-id="' + escapeHtml(ex.id) + '">编辑答案</button>' +
                 '<button type="button" class="btn-danger-ghost" data-del-id="' + escapeHtml(ex.id) + '" data-del-title="' + escapeHtml(ex.title) + '">删除</button>' +
               '</div>' +
@@ -396,6 +397,12 @@
             for (var k = 0; k < examsList.length; k++) {
               if (examsList[k].id === id) { openEditor(examsList[k]); break; }
             }
+          });
+        }
+        var hdBtns = container.querySelectorAll("[data-hd-id]");
+        for (var hi = 0; hi < hdBtns.length; hi++) {
+          hdBtns[hi].addEventListener("click", function () {
+            openHdArchiveModal(this.getAttribute("data-hd-id"), this.getAttribute("data-hd-title"));
           });
         }
         var delBtns = container.querySelectorAll("[data-del-id]");
@@ -1790,6 +1797,22 @@
     })();
   </script>
 
+  <div class="modal-backdrop hidden" id="hd-archive-modal" role="dialog" aria-modal="true">
+    <div class="modal-panel" style="max-width:900px; width:100%; max-height:90vh; display:flex; flex-direction:column; overflow:hidden;">
+      <div class="modal-head">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <h3 class="modal-title" id="hd-archive-title">高清答题卡存档</h3>
+          <span class="badge badge-teal" id="hd-archive-count">0 张</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <a class="btn-primary btn-sm" id="btn-hd-zip-all" href="#" style="display:none; text-decoration:none;">一键打包下载全部 (.zip)</a>
+          <button type="button" class="modal-close" id="btn-hd-close" aria-label="关闭">&times;</button>
+        </div>
+      </div>
+      <div class="modal-body" id="hd-archive-body" style="overflow-y:auto; padding-right:4px;"></div>
+    </div>
+  </div>
+
   <div class="modal-backdrop hidden" id="scan-pair-modal" role="dialog" aria-modal="true">
     <div class="modal-panel" style="max-width:440px; text-align:center;">
       <div class="modal-head">
@@ -1826,6 +1849,61 @@
             document.getElementById("pair-pin-text").textContent = d.pin || "------";
           });
       });
+      document.getElementById("btn-hd-close").addEventListener("click", function () {
+        document.getElementById("hd-archive-modal").classList.add("hidden");
+      });
+
+      window.openHdArchiveModal = function (examId, examTitle) {
+        var modal = document.getElementById("hd-archive-modal");
+        var body = document.getElementById("hd-archive-body");
+        var countEl = document.getElementById("hd-archive-count");
+        var zipBtn = document.getElementById("btn-hd-zip-all");
+        document.getElementById("hd-archive-title").textContent = (examTitle || "测验") + " · 智能高清答题卡存档";
+        countEl.textContent = "加载中...";
+        zipBtn.style.display = "none";
+        body.innerHTML = '<div class="loading-text">正在读取已保存的高清答题卡...</div>';
+        modal.classList.remove("hidden");
+
+        fetch("/api/scan/records?exam_id=" + encodeURIComponent(examId), { credentials: "same-origin" })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (!d || !d.ok) {
+              body.innerHTML = '<div class="alert-inline alert-error">读取存档失败，请刷新重试。</div>';
+              return;
+            }
+            var recs = (d.records || []).filter(function (x) { return x.has_hd_img; });
+            countEl.textContent = recs.length + " 张";
+            if (!recs.length) {
+              body.innerHTML = '<div class="alert-inline alert-warn">该测验暂无已扫描保存的智能高清答题卡。使用手机扫描（7666）批改后，系统会自动生成并保存每张学生高清答题卡。</div>';
+              return;
+            }
+            zipBtn.href = "/api/scan/hd-zip?exam_id=" + encodeURIComponent(examId);
+            zipBtn.style.display = "inline-flex";
+
+            var html = '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:12px;">';
+            for (var i = 0; i < recs.length; i++) {
+              var r = recs[i];
+              var imgUrl = "/api/scan/image?exam_id=" + encodeURIComponent(r.exam_id) + "&id=" + encodeURIComponent(r.id) + "&part=hd";
+              html +=
+                '<div class="scan-thumb-card">' +
+                  '<a href="' + imgUrl + '" target="_blank" title="点击查看高清大图">' +
+                    '<img class="scan-thumb-img" style="height:210px; object-fit:contain; background:#fff;" src="' + imgUrl + '" alt="高清答题卡" />' +
+                  '</a>' +
+                  '<div class="scan-thumb-name">#' + r.scan_seq + ' ' + (r.student_no || "") + ' ' + (r.student_name || "") + '</div>' +
+                  '<div style="display:flex; align-items:center; justify-content:space-between; font-size:11.5px; color:var(--ink-muted);">' +
+                    '<span>总分 ' + r.total_score + '</span>' +
+                    '<a href="' + imgUrl + '&download=1" style="color:var(--teal); font-weight:700; text-decoration:none;">下载</a>' +
+                  '</div>' +
+                '</div>';
+            }
+            html += '</div>';
+            body.innerHTML = html;
+          })
+          .catch(function () {
+            body.innerHTML = '<div class="alert-inline alert-error">网络错误，请重试。</div>';
+          });
+      };
+
       document.getElementById("btn-pair-close").addEventListener("click", function () { modal.classList.add("hidden"); });
       document.getElementById("btn-pair-copy").addEventListener("click", function () {
         if (!lastUrl) return;
