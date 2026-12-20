@@ -296,8 +296,8 @@ namespace YingPiBao
             double frameW = PrintableWidthMm; // 182 mm
             double rowStep = 6.8;
             double frameH = Math.Max(60.0, rowsPerCol * rowStep + 10.4);
-            double rx = 2.0;
-            double ry = 1.85;
+            double rx = 2.65;
+            double ry = 1.35;
 
             // Top-right 3 Student ID hand-writing boxes (3 x 10.0mm) directly ABOVE thick black outer frame
             double idBoxW = 30.0;
@@ -337,7 +337,7 @@ namespace YingPiBao
                     {
                         double cy = idStartCY + digit * idRowStep;
                         DrawCenteredRect(sb, cx, cy, rx, ry, 0.95);
-                        DrawCenteredAscii(sb, cx, cy + 0.85, digit.ToString(CultureInfo.InvariantCulture), 6.8, true);
+                        DrawCenteredAscii(sb, cx, cy + 0.76, digit.ToString(CultureInfo.InvariantCulture), 6.0, true);
                     }
                 }
             }
@@ -346,7 +346,7 @@ namespace YingPiBao
             double objAreaX = xFrame + 2.5; // 16.5 mm
             double objAreaW = 147.0;
             double colPitch = objAreaW / 4.0; // 36.75 mm
-            double bubblePitch = 6.4;
+            double bubblePitch = 7.1;
             double firstRowCY = yFrame + 8.4;
 
             int numCols = (questions.Count + rowsPerCol - 1) / rowsPerCol;
@@ -368,7 +368,7 @@ namespace YingPiBao
                 if (maxOptsInCol > 5) maxOptsInCol = 5;
 
                 double colX = objAreaX + c * colPitch;
-                double firstBoxCX = colX + 9.6;
+                double firstBoxCX = colX + 10.2;
 
                 for (int i = startIdx; i < endIdx; i++)
                 {
@@ -390,7 +390,7 @@ namespace YingPiBao
                         {
                             DrawCenteredRect(sb, cx, cy, rx, ry, 1.0);
                             string label = (opts[s] ?? "").Trim();
-                            DrawCenteredAscii(sb, cx, cy + 0.82, label, 6.6, true);
+                            DrawCenteredAscii(sb, cx, cy + 0.73, label, 5.8, true);
                         }
                         else
                         {
