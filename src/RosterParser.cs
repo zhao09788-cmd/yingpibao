@@ -985,10 +985,21 @@ namespace YingPiBao
 
         private static byte[] ExtractOle2WorkbookStream(byte[] fileBytes)
         {
-            if (fileBytes.Length < 512) return null;
+            var streams = ReadOle2Streams(fileBytes);
+            if (streams == null) return null;
+            byte[] data;
+            if (streams.TryGetValue("Workbook", out data)) return data;
+            if (streams.TryGetValue("Book", out data)) return data;
+            return null;
+        }
+
+        internal static Dictionary<string, byte[]> ReadOle2Streams(byte[] fileBytes)
+        {
+            if (fileBytes == null || fileBytes.Length < 512) return null;
 
             ushort sectorShift = BitConverter.ToUInt16(fileBytes, 30);
             ushort miniSectorShift = BitConverter.ToUInt16(fileBytes, 32);
+            if (sectorShift < 7 || sectorShift > 16 || miniSectorShift < 4 || miniSectorShift > sectorShift) return null;
             int sectorSize = 1 << sectorShift;
             int miniSectorSize = 1 << miniSectorShift;
 
@@ -1045,8 +1056,7 @@ namespace YingPiBao
 
             uint rootStartSector = EndOfChain;
             long rootSize = 0;
-            uint wbStartSector = EndOfChain;
-            long wbSize = 0;
+            var entries = new List<KeyValuePair<string, long[]>>();
 
             int entryCount = dirBytes.Length / 128;
             for (int i = 0; i < entryCount; i++)
@@ -1068,35 +1078,48 @@ namespace YingPiBao
                     rootStartSector = startSector;
                     rootSize = streamSize;
                 }
-                else if (objType == 2) // Stream
+                else if (objType == 2 && startSector != EndOfChain && streamSize > 0) // Stream
                 {
-                    if (string.Equals(name, "Workbook", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(name, "Book", StringComparison.OrdinalIgnoreCase))
-                    {
-                        wbStartSector = startSector;
-                        wbSize = streamSize;
-                    }
+                    entries.Add(new KeyValuePair<string, long[]>(name, new long[] { startSector, streamSize }));
                 }
             }
 
-            if (wbStartSector == EndOfChain || wbSize <= 0) return null;
-
-            if (wbSize < miniStreamCutoff && rootStartSector != EndOfChain && firstMiniFatSector != EndOfChain && numMiniFatSectors > 0)
+            byte[] miniStream = null;
+            List<uint> miniFat = null;
+            if (rootStartSector != EndOfChain && firstMiniFatSector != EndOfChain && numMiniFatSectors > 0)
             {
-                byte[] miniStream = ReadFatChain(fileBytes, fat, rootStartSector, sectorSize, rootSize);
+                miniStream = ReadFatChain(fileBytes, fat, rootStartSector, sectorSize, rootSize);
                 byte[] miniFatBytes = ReadFatChain(fileBytes, fat, firstMiniFatSector, sectorSize, -1);
-                if (miniStream != null && miniFatBytes != null)
+                if (miniFatBytes != null)
                 {
-                    var miniFat = new List<uint>();
+                    miniFat = new List<uint>();
                     for (int i = 0; i + 4 <= miniFatBytes.Length; i += 4)
                     {
                         miniFat.Add(BitConverter.ToUInt32(miniFatBytes, i));
                     }
-                    return ReadMiniChain(miniStream, miniFat, wbStartSector, miniSectorSize, wbSize);
                 }
             }
 
-            return ReadFatChain(fileBytes, fat, wbStartSector, sectorSize, wbSize);
+            var result = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < entries.Count; i++)
+            {
+                string name = entries[i].Key;
+                uint startSector = (uint)entries[i].Value[0];
+                long streamSize = entries[i].Value[1];
+                if (result.ContainsKey(name)) continue;
+
+                byte[] sData;
+                if (streamSize < miniStreamCutoff && miniStream != null && miniFat != null)
+                {
+                    sData = ReadMiniChain(miniStream, miniFat, startSector, miniSectorSize, streamSize);
+                }
+                else
+                {
+                    sData = ReadFatChain(fileBytes, fat, startSector, sectorSize, streamSize);
+                }
+                if (sData != null) result[name] = sData;
+            }
+            return result;
         }
 
         private static int SectorOffset(uint sectorId, int sectorSize)

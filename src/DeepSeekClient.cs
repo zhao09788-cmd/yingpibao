@@ -556,6 +556,10 @@ namespace YingPiBao
                 {
                     return ExtractDocxText(data);
                 }
+                if (ext == ".doc")
+                {
+                    return ExtractDocText(data, out error);
+                }
                 if (ext == ".txt" || ext == ".md")
                 {
                     return DecodeSmartText(data);
@@ -566,18 +570,22 @@ namespace YingPiBao
                     int printable = CountUsefulChars(pdfText);
                     if (printable < 20)
                     {
-                        error = "该 PDF 可能是扫描图片或加密格式，未能提取足够文本；请上传 .docx / .txt 或直接粘贴试卷内容。";
+                        error = "该 PDF 可能是扫描图片或加密格式，未能提取足够文本；请上传 .doc / .docx / .txt 或直接粘贴试卷内容。";
                         return "";
                     }
                     return pdfText;
                 }
 
-                // Fallback: if zip, try docx; else try plain text
+                // Fallback: magic byte sniffing
                 if (data.Length >= 4 && data[0] == 0x50 && data[1] == 0x4B && data[2] == 0x03 && data[3] == 0x04)
                 {
                     return ExtractDocxText(data);
                 }
-                error = "暂支持 .docx、.txt、.md、.pdf 格式试卷，也可直接粘贴试卷文字。";
+                if (IsOle2Magic(data) || IsRtfMagic(data))
+                {
+                    return ExtractDocText(data, out error);
+                }
+                error = "暂支持 .doc、.docx、.txt、.md、.pdf 格式试卷，也可直接粘贴试卷文字。";
                 return "";
             }
             catch (Exception ex)
@@ -647,6 +655,566 @@ namespace YingPiBao
                     return sb.ToString();
                 }
             }
+        }
+
+        private static bool IsOle2Magic(byte[] data)
+        {
+            return data != null && data.Length >= 8 &&
+                   data[0] == 0xD0 && data[1] == 0xCF && data[2] == 0x11 && data[3] == 0xE0 &&
+                   data[4] == 0xA1 && data[5] == 0xB1 && data[6] == 0x1A && data[7] == 0xE1;
+        }
+
+        private static bool IsRtfMagic(byte[] data)
+        {
+            if (data == null || data.Length < 5) return false;
+            int s = 0;
+            while (s < Math.Min(16, data.Length) && (data[s] == 0xEF || data[s] == 0xBB || data[s] == 0xBF || data[s] == 0x20 || data[s] == 0x09 || data[s] == 0x0D || data[s] == 0x0A)) s++;
+            if (s + 5 > data.Length) return false;
+            return data[s] == '{' && data[s + 1] == '\\' && data[s + 2] == 'r' && data[s + 3] == 't' && data[s + 4] == 'f';
+        }
+
+        private static string ExtractDocText(byte[] data, out string error)
+        {
+            error = null;
+            if (data == null || data.Length == 0)
+            {
+                error = "上传的 .doc 文件为空。";
+                return "";
+            }
+
+            // A. ZIP-disguised .doc (actually .docx)
+            if (data.Length >= 4 && data[0] == 0x50 && data[1] == 0x4B && data[2] == 0x03 && data[3] == 0x04)
+            {
+                return ExtractDocxText(data);
+            }
+
+            // B. RTF-disguised .doc
+            if (IsRtfMagic(data))
+            {
+                string rtfText = ExtractRtfText(data);
+                if (CountUsefulChars(rtfText) >= 10) return rtfText;
+                string comRtf = TryExtractDocViaCom(data);
+                if (CountUsefulChars(comRtf) >= 10) return comRtf;
+                if (CountUsefulChars(rtfText) > 0) return rtfText;
+                error = "未能从该 RTF 格式 .doc 文件中提取出有效文字。";
+                return "";
+            }
+
+            // C. HTML / WordML / MHTML disguised .doc
+            int headLen = Math.Min(1024, data.Length);
+            string head = DecodeSmartText(SlicePrefix(data, headLen)).ToLowerInvariant();
+            if (head.Contains("<?xml") || head.Contains("<html") || head.Contains("<!doctype") ||
+                head.Contains("<w:worddocument") || head.Contains("mime-version:"))
+            {
+                string htmlText = ExtractHtmlOrXmlDocText(data);
+                if (CountUsefulChars(htmlText) >= 10) return htmlText;
+                string comHtml = TryExtractDocViaCom(data);
+                if (CountUsefulChars(comHtml) >= 10) return comHtml;
+                if (CountUsefulChars(htmlText) > 0) return htmlText;
+                error = "未能从该 HTML/XML 格式 .doc 文件中提取出有效文字。";
+                return "";
+            }
+
+            // D. Standard OLE2 Binary MS-DOC (Word 97-2003)
+            string extracted = "";
+            bool isEncrypted = false;
+            if (IsOle2Magic(data))
+            {
+                try
+                {
+                    extracted = ExtractBinaryWordDocText(data, out isEncrypted);
+                }
+                catch
+                {
+                    extracted = "";
+                }
+
+                if (isEncrypted)
+                {
+                    error = "该 .doc 文件已加密，请先在 Word/WPS 中取消密码保护后再上传。";
+                    return "";
+                }
+
+                if (CountUsefulChars(extracted) >= 20)
+                {
+                    return extracted;
+                }
+            }
+
+            // E. Fallback: Word / WPS COM automation on this PC
+            string comText = TryExtractDocViaCom(data);
+            if (CountUsefulChars(comText) >= 10)
+            {
+                return comText;
+            }
+
+            if (CountUsefulChars(extracted) > 0)
+            {
+                return extracted;
+            }
+
+            error = "未能从该 .doc 文件中提取出足够文本（可能为纯图片扫描版或损坏文档），建议另存为 .docx 或粘贴试卷内容。";
+            return "";
+        }
+
+        private static byte[] SlicePrefix(byte[] data, int maxLen)
+        {
+            int n = Math.Min(data.Length, maxLen);
+            byte[] buf = new byte[n];
+            Buffer.BlockCopy(data, 0, buf, 0, n);
+            return buf;
+        }
+
+        private static string ExtractBinaryWordDocText(byte[] oleBytes, out bool isEncrypted)
+        {
+            isEncrypted = false;
+            var streams = RosterParser.ReadOle2Streams(oleBytes);
+            if (streams == null) return "";
+
+            byte[] wordDoc;
+            if (!streams.TryGetValue("WordDocument", out wordDoc) || wordDoc == null || wordDoc.Length < 154)
+            {
+                return "";
+            }
+
+            ushort wIdent = BitConverter.ToUInt16(wordDoc, 0);
+            if (wIdent != 0xA5EC) return "";
+
+            ushort flags = BitConverter.ToUInt16(wordDoc, 10);
+            if ((flags & 0x0100) != 0)
+            {
+                isEncrypted = true;
+                return "";
+            }
+
+            bool useTable1 = (flags & 0x0200) != 0;
+            byte[] tableStream;
+            if (!streams.TryGetValue(useTable1 ? "1Table" : "0Table", out tableStream) || tableStream == null || tableStream.Length < 8)
+            {
+                return "";
+            }
+
+            // [MS-DOC] 2.5 File Information Block layout
+            int cswOff = 32;
+            if (cswOff + 2 > wordDoc.Length) return "";
+            ushort csw = BitConverter.ToUInt16(wordDoc, cswOff);
+
+            int cslwOff = cswOff + 2 + csw * 2;
+            if (cslwOff + 2 > wordDoc.Length) return "";
+            ushort cslw = BitConverter.ToUInt16(wordDoc, cslwOff);
+
+            int ccpText = 0;
+            if (cslw > 3 && cslwOff + 2 + 16 <= wordDoc.Length)
+            {
+                ccpText = BitConverter.ToInt32(wordDoc, cslwOff + 2 + 12);
+            }
+
+            int cbRgFcLcbOff = cslwOff + 2 + cslw * 4;
+            if (cbRgFcLcbOff + 2 > wordDoc.Length) return "";
+            ushort cbRgFcLcb = BitConverter.ToUInt16(wordDoc, cbRgFcLcbOff);
+            if (cbRgFcLcb <= 33) return "";
+
+            int rgFcLcbOff = cbRgFcLcbOff + 2;
+            int clxEntryOff = rgFcLcbOff + 33 * 8;
+            if (clxEntryOff + 8 > wordDoc.Length) return "";
+
+            uint fcClx = BitConverter.ToUInt32(wordDoc, clxEntryOff);
+            uint lcbClx = BitConverter.ToUInt32(wordDoc, clxEntryOff + 4);
+            if (lcbClx == 0 || (ulong)fcClx + (ulong)lcbClx > (ulong)tableStream.Length) return "";
+
+            int p = (int)fcClx;
+            int clxEnd = p + (int)lcbClx;
+            while (p < clxEnd && tableStream[p] == 0x01) // Skip Prc entries
+            {
+                if (p + 3 > clxEnd) return "";
+                short cbGrpprl = BitConverter.ToInt16(tableStream, p + 1);
+                if (cbGrpprl < 0) return "";
+                p += 3 + cbGrpprl;
+            }
+            if (p >= clxEnd || tableStream[p] != 0x02) return ""; // Expect Pcdt
+            p++;
+            if (p + 4 > clxEnd) return "";
+            uint lcbPcd = BitConverter.ToUInt32(tableStream, p);
+            p += 4;
+            if (lcbPcd < 16 || p + lcbPcd > clxEnd) return "";
+
+            int pieceCount = (int)((lcbPcd - 4) / 12);
+            if (pieceCount <= 0) return "";
+
+            int cpArrayOff = p;
+            int pcdArrayOff = p + (pieceCount + 1) * 4;
+            var cp1252 = Encoding.GetEncoding(1252);
+            var sb = new StringBuilder();
+            int totalChars = 0;
+
+            for (int i = 0; i < pieceCount; i++)
+            {
+                int cpStart = BitConverter.ToInt32(tableStream, cpArrayOff + i * 4);
+                int cpEnd = BitConverter.ToInt32(tableStream, cpArrayOff + (i + 1) * 4);
+                int charLen = cpEnd - cpStart;
+                if (charLen <= 0) continue;
+
+                int pcdOff = pcdArrayOff + i * 8;
+                if (pcdOff + 8 > tableStream.Length) break;
+                uint fcField = BitConverter.ToUInt32(tableStream, pcdOff + 2);
+                bool isCompressed = (fcField & 0x40000000u) != 0;
+                uint rawFc = fcField & 0x3FFFFFFFu;
+
+                string pieceText;
+                if (isCompressed)
+                {
+                    long byteOff = (long)(rawFc / 2);
+                    if (byteOff < 0 || byteOff >= wordDoc.Length) continue;
+                    int avail = (int)Math.Min((long)charLen, wordDoc.Length - byteOff);
+                    if (avail <= 0) continue;
+                    pieceText = cp1252.GetString(wordDoc, (int)byteOff, avail);
+                }
+                else
+                {
+                    long byteOff = (long)rawFc;
+                    if (byteOff < 0 || byteOff >= wordDoc.Length) continue;
+                    int avail = (int)Math.Min((long)charLen * 2L, wordDoc.Length - byteOff);
+                    avail -= (avail % 2);
+                    if (avail <= 0) continue;
+                    pieceText = Encoding.Unicode.GetString(wordDoc, (int)byteOff, avail);
+                }
+
+                if (ccpText > 0 && totalChars + pieceText.Length > ccpText)
+                {
+                    int take = ccpText - totalChars;
+                    if (take > 0) sb.Append(pieceText, 0, take);
+                    totalChars = ccpText;
+                    break;
+                }
+                sb.Append(pieceText);
+                totalChars += pieceText.Length;
+            }
+
+            return CleanWordControlChars(sb.ToString());
+        }
+
+        private static string CleanWordControlChars(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            var sb = new StringBuilder(raw.Length);
+            // Field stack: 0=none, 1=in instruction (\x13..\x14), 2=in result (\x14..\x15)
+            var fieldStack = new Stack<int>();
+
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char ch = raw[i];
+                if (ch == '\x13')
+                {
+                    fieldStack.Push(1);
+                    continue;
+                }
+                if (ch == '\x14')
+                {
+                    if (fieldStack.Count > 0)
+                    {
+                        fieldStack.Pop();
+                        fieldStack.Push(2);
+                    }
+                    continue;
+                }
+                if (ch == '\x15')
+                {
+                    if (fieldStack.Count > 0) fieldStack.Pop();
+                    continue;
+                }
+                if (fieldStack.Count > 0 && fieldStack.Peek() == 1)
+                {
+                    continue;
+                }
+
+                if (ch == '\r' || ch == '\x0B' || ch == '\x0C')
+                {
+                    sb.Append('\n');
+                }
+                else if (ch == '\x07')
+                {
+                    if (i + 1 < raw.Length && raw[i + 1] == '\x07')
+                    {
+                        sb.Append('\n');
+                        i++;
+                    }
+                    else
+                    {
+                        sb.Append('\t');
+                    }
+                }
+                else if (ch == '\t' || ch == '\n')
+                {
+                    sb.Append(ch);
+                }
+                else if (ch == '\u00A0')
+                {
+                    sb.Append(' ');
+                }
+                else if (ch == '\u00AD' || ch == '\u200B' || ch == '\uFEFF')
+                {
+                    continue;
+                }
+                else if (ch >= 0x20)
+                {
+                    sb.Append(ch);
+                }
+            }
+
+            string text = sb.ToString();
+            string[] lines = text.Split('\n');
+            var outSb = new StringBuilder();
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].TrimEnd('\r', ' ', '\t');
+                if (line.Trim().Length > 0)
+                {
+                    outSb.AppendLine(line);
+                }
+            }
+            return outSb.ToString();
+        }
+
+        private static string ExtractRtfText(byte[] data)
+        {
+            var gbk = Encoding.GetEncoding(936);
+            var cp1252 = Encoding.GetEncoding(1252);
+            var sb = new StringBuilder();
+            var skipStack = new Stack<bool>();
+            var pendingBytes = new List<byte>();
+            bool skipCurrent = false;
+            bool nextGroupIgnorable = false;
+            int ucSkip = 1;
+            int skipCharsLeft = 0;
+
+            Action flushBytes = delegate()
+            {
+                if (pendingBytes.Count == 0) return;
+                if (!skipCurrent)
+                {
+                    byte[] arr = pendingBytes.ToArray();
+                    if (arr.Length == 1 && arr[0] < 0x80) sb.Append((char)arr[0]);
+                    else if (arr.Length == 1) sb.Append(cp1252.GetString(arr));
+                    else sb.Append(gbk.GetString(arr));
+                }
+                pendingBytes.Clear();
+            };
+
+            string[] skipDests = { "fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "header", "footer", "headerl", "headerr", "footerl", "footerr", "listtable", "listoverridetable", "revtbl", "rsidtbl", "generator", "xmlnstbl", "latentstyles", "themedata", "colorschememapping" };
+
+            int i = 0;
+            while (i < data.Length)
+            {
+                byte b = data[i++];
+                if (b == '{')
+                {
+                    flushBytes();
+                    skipStack.Push(skipCurrent);
+                    if (nextGroupIgnorable) skipCurrent = true;
+                    nextGroupIgnorable = false;
+                    continue;
+                }
+                if (b == '}')
+                {
+                    flushBytes();
+                    if (skipStack.Count > 0) skipCurrent = skipStack.Pop();
+                    else skipCurrent = false;
+                    nextGroupIgnorable = false;
+                    continue;
+                }
+                if (b == '\r' || b == '\n') continue;
+
+                if (b == '\\')
+                {
+                    if (i >= data.Length) break;
+                    byte c = data[i++];
+                    if (c == '*')
+                    {
+                        nextGroupIgnorable = true;
+                        continue;
+                    }
+                    if (c == '\\' || c == '{' || c == '}')
+                    {
+                        flushBytes();
+                        if (skipCharsLeft > 0) { skipCharsLeft--; continue; }
+                        if (!skipCurrent) sb.Append((char)c);
+                        continue;
+                    }
+                    if (c == '\'' && i + 1 < data.Length)
+                    {
+                        int hi = HexVal((char)data[i]);
+                        int lo = HexVal((char)data[i + 1]);
+                        i += 2;
+                        if (hi >= 0 && lo >= 0)
+                        {
+                            if (skipCharsLeft > 0) { skipCharsLeft--; continue; }
+                            pendingBytes.Add((byte)((hi << 4) | lo));
+                        }
+                        continue;
+                    }
+                    if (c == '~')
+                    {
+                        flushBytes();
+                        if (!skipCurrent) sb.Append(' ');
+                        continue;
+                    }
+                    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
+                    {
+                        var wordSb = new StringBuilder();
+                        wordSb.Append((char)c);
+                        while (i < data.Length && ((data[i] >= 'a' && data[i] <= 'z') || (data[i] >= 'A' && data[i] <= 'Z')))
+                        {
+                            wordSb.Append((char)data[i++]);
+                        }
+                        bool hasParam = false;
+                        bool neg = false;
+                        int param = 0;
+                        if (i < data.Length && data[i] == '-') { neg = true; i++; }
+                        while (i < data.Length && data[i] >= '0' && data[i] <= '9')
+                        {
+                            hasParam = true;
+                            param = param * 10 + (data[i++] - '0');
+                        }
+                        if (neg) param = -param;
+                        if (i < data.Length && data[i] == ' ') i++;
+
+                        string word = wordSb.ToString().ToLowerInvariant();
+                        flushBytes();
+                        if (word == "par" || word == "line" || word == "row" || word == "page")
+                        {
+                            if (!skipCurrent) sb.Append('\n');
+                        }
+                        else if (word == "tab" || word == "cell")
+                        {
+                            if (!skipCurrent) sb.Append('\t');
+                        }
+                        else if (word == "u" && hasParam)
+                        {
+                            int code = param < 0 ? param + 65536 : param;
+                            if (!skipCurrent && code >= 0 && code <= 65535) sb.Append((char)code);
+                            skipCharsLeft = ucSkip;
+                        }
+                        else if (word == "uc" && hasParam && param >= 0 && param <= 16)
+                        {
+                            ucSkip = param;
+                        }
+                        else
+                        {
+                            for (int d = 0; d < skipDests.Length; d++)
+                            {
+                                if (word == skipDests[d]) { skipCurrent = true; break; }
+                            }
+                        }
+                        continue;
+                    }
+                    continue;
+                }
+
+                flushBytes();
+                if (skipCharsLeft > 0) { skipCharsLeft--; continue; }
+                if (!skipCurrent) sb.Append((char)b);
+            }
+            flushBytes();
+
+            string[] lines = sb.ToString().Split('\n');
+            var outSb = new StringBuilder();
+            for (int li = 0; li < lines.Length; li++)
+            {
+                string line = lines[li].TrimEnd('\r', ' ', '\t');
+                if (line.Trim().Length > 0) outSb.AppendLine(line);
+            }
+            return outSb.ToString();
+        }
+
+        private static int HexVal(char c)
+        {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
+        }
+
+        private static string ExtractHtmlOrXmlDocText(byte[] data)
+        {
+            string raw = DecodeSmartText(data);
+            raw = Regex.Replace(raw, @"<style[\s\S]*?</style>", "", RegexOptions.IgnoreCase);
+            raw = Regex.Replace(raw, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
+            raw = Regex.Replace(raw, @"<head[\s\S]*?</head>", "", RegexOptions.IgnoreCase);
+            raw = Regex.Replace(raw, @"<!--[\s\S]*?-->", "");
+            raw = Regex.Replace(raw, @"<(br|p|div|tr|li|h[1-6]|w:p)\b[^>]*>", "\n", RegexOptions.IgnoreCase);
+            raw = Regex.Replace(raw, @"</(p|div|tr|li|h[1-6]|w:p)>", "\n", RegexOptions.IgnoreCase);
+            raw = Regex.Replace(raw, @"</td>|</th>|</w:tc>", "\t", RegexOptions.IgnoreCase);
+            raw = Regex.Replace(raw, @"<[^>]+>", "");
+            raw = WebUtility.HtmlDecode(raw);
+            raw = raw.Replace('\u00A0', ' ');
+
+            string[] lines = raw.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            var outSb = new StringBuilder();
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].TrimEnd(' ', '\t');
+                if (line.Trim().Length > 0) outSb.AppendLine(line);
+            }
+            return outSb.ToString();
+        }
+
+        private static string TryExtractDocViaCom(byte[] data)
+        {
+            string tmpDoc = Path.Combine(Path.GetTempPath(), "ypb_doc_" + Guid.NewGuid().ToString("N") + ".doc");
+            string tmpTxt = tmpDoc + ".txt";
+            try
+            {
+                File.WriteAllBytes(tmpDoc, data);
+                string docEsc = tmpDoc.Replace("'", "''");
+                string txtEsc = tmpTxt.Replace("'", "''");
+                string ps =
+                    "$ErrorActionPreference='Stop'; " +
+                    "$app = $null; $doc = $null; " +
+                    "try { " +
+                    "  foreach ($id in @('Word.Application','KWPS.Application')) { " +
+                    "    try { $app = New-Object -ComObject $id; break } catch { } " +
+                    "  } " +
+                    "  if ($null -eq $app) { exit 2 } " +
+                    "  $app.Visible = $false; " +
+                    "  try { $app.DisplayAlerts = 0 } catch { } " +
+                    "  $doc = $app.Documents.Open('" + docEsc + "', $false, $true); " +
+                    "  $doc.SaveAs2('" + txtEsc + "', 7); " +
+                    "  $doc.Close($false); $doc = $null; " +
+                    "} finally { " +
+                    "  if ($null -ne $doc) { try { $doc.Close($false) } catch { } } " +
+                    "  if ($null -ne $app) { try { $app.Quit() } catch { } } " +
+                    "}";
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"" + ps.Replace("\"", "\\\"") + "\"",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+                using (var proc = Process.Start(psi))
+                {
+                    if (!proc.WaitForExit(30000))
+                    {
+                        try { proc.Kill(); } catch { }
+                        return "";
+                    }
+                    if (proc.ExitCode == 0 && File.Exists(tmpTxt))
+                    {
+                        string t = DecodeSmartText(File.ReadAllBytes(tmpTxt));
+                        return t.Replace("\r\n", "\n").Replace('\r', '\n');
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                try { if (File.Exists(tmpDoc)) File.Delete(tmpDoc); } catch { }
+                try { if (File.Exists(tmpTxt)) File.Delete(tmpTxt); } catch { }
+            }
+            return "";
         }
 
         private static string ExtractPdfText(byte[] data)

@@ -1130,7 +1130,7 @@ namespace YingPiBao
 
             if (string.IsNullOrWhiteSpace(paperText))
             {
-                SendJson(response, 200, Json.Serialize(new ParsePaperResult { ok = false, error = "请上传试卷文件（.docx/.txt/.md/.pdf）或粘贴试卷内容。" }));
+                SendJson(response, 200, Json.Serialize(new ParsePaperResult { ok = false, error = "请上传试卷文件（.doc/.docx/.txt/.md/.pdf）或粘贴试卷内容。" }));
                 return;
             }
 

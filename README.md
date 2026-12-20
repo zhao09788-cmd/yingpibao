@@ -4,7 +4,13 @@
 
 ## 版本记录
 
-### v10.4（当前）
+### v10.5（当前）
+- **上传试卷全面支持 `.doc` 格式**：
+  - 复用 `src/RosterParser.cs` 的 OLE2 复合文档读取器（支持 FAT 与 MiniFAT），在 `src/DeepSeekClient.cs` 中实现纯 C# 零依赖 MS-DOC（Word 97–2003）`WordDocument` + `0Table/1Table` Piece Table 文本解析，自动清洗域代码、表格控制符与加密提示。
+  - 自动按文件头魔数兼容常见「伪装 `.doc`」（实际为 `.docx` ZIP、RTF 富文本、HTML/WordML），极端旧文档自动兜底调用本机 Word/WPS COM 导出纯文本。
+  - 同步更新测验页上传入口 `accept=".doc,.docx,.txt,.md,.pdf"` 及提示文案。
+
+### v10.4
 - **看门狗新增隧道本地 `/ready` 就绪检测，避免关代理误重启主程序**：
   - `src/Watchdog.cs` 新增 `tunnel_ready_url`（默认 `http://127.0.0.1:20241/ready`）直连探测，精准区分「本地服务/隧道本身断连」与「公网域名在本机直连受阻」。
   - 仅在本地 `7666`/`8666` 异常时才重启 `YingPiBao.exe`，仅在隧道服务停止或 `/ready` 非 `200` 时才重启隧道服务；隧道已就绪但公网域名本机探测失败时仅写入 `[提示]` 日志，杜绝循环误重启。
