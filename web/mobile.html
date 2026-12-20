@@ -56,12 +56,12 @@
     .pair-card img { width: 58px; height: 58px; border-radius: 14px; margin-bottom: 10px; }
     .pair-card h1 { margin: 0 0 6px; font-size: 20px; }
     .pair-card p { margin: 0 0 18px; font-size: 13px; color: var(--muted); line-height: 1.5; }
-    .pin-input {
-      width: 100%; padding: 14px; font-size: 26px; font-weight: 700; letter-spacing: 8px;
+    .pwd-input {
+      width: 100%; padding: 13px 14px; font-size: 16px; font-weight: 500;
       text-align: center; border: 1.5px solid var(--border); border-radius: 12px;
       background: #FAF6EC; color: var(--ink); margin-bottom: 14px; outline: none;
     }
-    .pin-input:focus { border-color: var(--teal); background: #fff; }
+    .pwd-input:focus { border-color: var(--teal); background: #fff; }
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
       padding: 11px 16px; border-radius: 12px; font-size: 15px; font-weight: 700;
@@ -349,14 +349,14 @@
   </style>
 </head>
 <body>
-  <!-- 配对锁屏 -->
+  <!-- 密码登录锁屏 -->
   <div class="pair-screen" id="pair-screen" style="display:none;">
     <div class="pair-card">
       <img src="/icon.png" alt="英批宝" />
       <h1>英批宝 · 扫描批改端</h1>
-      <p>请输入电脑端显示的 6 位配对码，<br/>或直接扫描电脑端二维码一键进入。</p>
-      <input type="tel" maxlength="6" class="pin-input" id="pair-pin-inp" placeholder="000000" inputmode="numeric" />
-      <button type="button" class="btn btn-primary btn-block" id="btn-pair-submit">立即配对进入</button>
+      <p>请输入您的英批宝账号密码登录，<br/>登录成功后将自动记住登录状态。</p>
+      <input type="password" class="pwd-input" id="login-pwd-inp" placeholder="请输入账号密码" autocomplete="current-password" />
+      <button type="button" class="btn btn-primary btn-block" id="btn-login-submit">登录进入</button>
       <div id="pair-msg" style="margin-top:10px; font-size:13px; color:var(--coral);"></div>
     </div>
   </div>
@@ -666,20 +666,35 @@
           "作文：<strong>" + ex.essay_count + " 题（" + ex.essay_max + " 分）</strong>";
       }
 
-      document.getElementById("btn-pair-submit").addEventListener("click", function () {
-        var pin = document.getElementById("pair-pin-inp").value.trim();
+      function submitMobileLogin() {
+        var pwd = document.getElementById("login-pwd-inp").value;
         document.getElementById("pair-msg").textContent = "";
-        fetch("/api/scan/pair", {
+        if (!pwd) {
+          document.getElementById("pair-msg").textContent = "请输入登录密码";
+          return;
+        }
+        fetch("/api/scan/login", {
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pin: pin })
+          body: JSON.stringify({ password: pwd })
         })
           .then(function (r) { return r.json(); })
           .then(function (d) {
-            if (d && d.ok) bootstrap();
-            else document.getElementById("pair-msg").textContent = (d && d.error) || "配对失败";
+            if (d && d.ok) {
+              document.getElementById("login-pwd-inp").value = "";
+              bootstrap();
+            } else {
+              document.getElementById("pair-msg").textContent = (d && d.error) || "登录失败";
+            }
+          })
+          .catch(function () {
+            document.getElementById("pair-msg").textContent = "网络异常，请确认与电脑在同一 Wi-Fi 下";
           });
+      }
+      document.getElementById("btn-login-submit").addEventListener("click", submitMobileLogin);
+      document.getElementById("login-pwd-inp").addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.keyCode === 13) submitMobileLogin();
       });
 
       document.getElementById("sel-exam").addEventListener("change", function () {

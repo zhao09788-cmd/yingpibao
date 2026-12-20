@@ -374,6 +374,36 @@ namespace YingPiBao
             }
         }
 
+        internal static bool VerifyAccountPassword(string username, string password, out string matchedUsername, out bool hasRegisteredUsers)
+        {
+            matchedUsername = null;
+            hasRegisteredUsers = false;
+            if (string.IsNullOrEmpty(password)) return false;
+
+            List<UserRecord> users;
+            lock (DataLock)
+            {
+                users = LoadUsersUnlocked();
+            }
+            hasRegisteredUsers = users != null && users.Count > 0;
+            if (!hasRegisteredUsers) return false;
+
+            string targetUser = (username ?? "").Trim();
+            for (int i = 0; i < users.Count; i++)
+            {
+                var u = users[i];
+                if (u == null || string.IsNullOrEmpty(u.password_salt) || string.IsNullOrEmpty(u.password_hash)) continue;
+                if (targetUser.Length > 0 && !string.Equals(u.username, targetUser, StringComparison.OrdinalIgnoreCase)) continue;
+                string computedHash = HashPassword(password, u.password_salt);
+                if (FixedTimeEquals(computedHash, u.password_hash))
+                {
+                    matchedUsername = u.username;
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static byte[] FromHex(string hex)
         {
             byte[] result = new byte[hex.Length / 2];
@@ -1781,8 +1811,8 @@ namespace YingPiBao
                 return;
             }
             var info = ScanServer.GetConnectInfo();
-            string pairUrl = info.ContainsKey("pair_url") ? Convert.ToString(info["pair_url"]) : "";
-            string svg = ScanServer.RenderQrSvg(pairUrl);
+            string baseUrl = info.ContainsKey("base_url") ? Convert.ToString(info["base_url"]) : "";
+            string svg = ScanServer.RenderQrSvg(baseUrl);
             byte[] data = Utf8NoBom.GetBytes(svg);
             response.StatusCode = 200;
             response.ContentType = "image/svg+xml; charset=utf-8";

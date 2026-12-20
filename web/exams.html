@@ -1909,12 +1909,9 @@
         <button type="button" class="modal-close" id="btn-pair-close" aria-label="关闭">&times;</button>
       </div>
       <div class="modal-body" style="display:flex; flex-direction:column; align-items:center; gap:12px;">
-        <div style="font-size:13px; color:var(--ink-secondary); line-height:1.5;">确保 iPhone 与本机连接<strong>同一 Wi-Fi</strong>，用相机扫描下方二维码即可直达无感连扫批改端：</div>
-        <img id="pair-qr-img" alt="配对二维码" style="width:210px; height:210px; border:1px solid var(--divider); border-radius:12px; background:#fff; padding:8px;" />
+        <div style="font-size:13px; color:var(--ink-secondary); line-height:1.5;">确保 iPhone 与本机连接<strong>同一 Wi-Fi</strong>，扫码或访问下方 HTTPS 地址，输入您的英批宝账号密码即可登录批改：</div>
+        <img id="pair-qr-img" alt="扫码访问二维码" style="width:210px; height:210px; border:1px solid var(--divider); border-radius:12px; background:#fff; padding:8px;" />
         <div style="font-size:13px; font-weight:700;" id="pair-url-text">正在读取局域网地址...</div>
-        <div style="padding:8px 18px; border-radius:10px; background:#FAF6EC; border:1px solid var(--divider); font-size:14px;">
-          手动配对码：<strong id="pair-pin-text" style="font-size:20px; letter-spacing:4px; color:var(--teal);">------</strong>
-        </div>
         <div style="font-size:12px; color:var(--ink-muted); line-height:1.6; text-align:left; background:#FAF6EC; padding:10px 12px; border-radius:10px; width:100%; box-sizing:border-box;">
           <div style="color:var(--ink-primary); font-weight:700; margin-bottom:4px;">iPhone 信任 HTTPS 证书（一次设置，永久消除不安全提示）：</div>
           <div>1. Safari 打开：<a id="pair-ca-link" href="#" target="_blank" style="color:var(--teal); font-weight:700; word-break:break-all;">读取中...</a> 下载描述文件</div>
@@ -1940,9 +1937,8 @@
           .then(function (r) { return r.json(); })
           .then(function (d) {
             if (!d || !d.ok) return;
-            lastUrl = d.pair_url || d.base_url || "";
+            lastUrl = d.base_url || "";
             document.getElementById("pair-url-text").textContent = d.base_url || "";
-            document.getElementById("pair-pin-text").textContent = d.pin || "------";
             var caLink = document.getElementById("pair-ca-link");
             if (caLink && d.ca_url) {
               caLink.href = d.ca_url;

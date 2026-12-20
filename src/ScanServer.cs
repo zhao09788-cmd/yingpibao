@@ -362,14 +362,6 @@ namespace YingPiBao
         {
             string lanIp = GetPrimaryLanIp();
             var allIps = GetLanIpv4List();
-            string token;
-            string pin;
-            lock (ConfigLock)
-            {
-                if (_config == null) EnsurePairConfig();
-                token = _config.pair_token;
-                pin = _config.pin;
-            }
             string baseUrl = "https://" + lanIp + ":" + ScanPort;
             var d = new Dictionary<string, object>();
             d["ok"] = true;
@@ -379,8 +371,6 @@ namespace YingPiBao
             d["lan_ip"] = lanIp;
             d["all_ips"] = allIps;
             d["base_url"] = baseUrl;
-            d["pair_url"] = baseUrl + "/?pair=" + Uri.EscapeDataString(token);
-            d["pin"] = pin;
             d["ca_url"] = "http://" + lanIp + ":" + ScanPort + "/ca.cer";
             d["ca_trusted"] = IsRootCaInstalledInWindows();
             return d;
@@ -1150,21 +1140,6 @@ namespace YingPiBao
                 return;
             }
 
-            // QR Pair auto-login: /?pair=<token>
-            if (method == "GET" && (path == "/" || path == "/mobile") && query.ContainsKey("pair"))
-            {
-                string pairVal = query["pair"];
-                if (IsValidPairToken(pairVal))
-                {
-                    string cookieVal = IssueScanSessionCookie();
-                    string secureAttr = req.IsHttps ? "; Secure" : "";
-                    string cookieHeader = "Set-Cookie: " + ScanCookieName + "=" + cookieVal + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=7776000" + secureAttr;
-                    string redir = path == "/mobile" ? "/mobile" : "/";
-                    write(302, "Found", "text/plain; charset=utf-8", Utf8NoBom.GetBytes("Paired"), new string[] { "Location: " + redir, cookieHeader });
-                    return;
-                }
-            }
-
             // Main mobile scanner page
             if (method == "GET" && (path == "/" || path == "/mobile"))
             {
@@ -1172,10 +1147,10 @@ namespace YingPiBao
                 return;
             }
 
-            // PIN pairing endpoint
-            if (method == "POST" && path == "/api/scan/pair")
+            // Account password login endpoint (keep /api/scan/pair as alias pointing to same password check)
+            if (method == "POST" && (path == "/api/scan/login" || path == "/api/scan/pair"))
             {
-                HandlePairPost(req, write);
+                HandleScanLoginPost(req, write);
                 return;
             }
 
@@ -1188,7 +1163,7 @@ namespace YingPiBao
 
             if (!IsAuthorized(req))
             {
-                SendJson(write, 401, "{\"ok\":false,\"need_pair\":true,\"error\":\"请先输入 6 位配对码或扫电脑端二维码\"}");
+                SendJson(write, 401, "{\"ok\":false,\"need_login\":true,\"error\":\"请先输入账号密码登录\"}");
                 return;
             }
 
@@ -1230,27 +1205,40 @@ namespace YingPiBao
             }
         }
 
-        private static void HandlePairPost(RawHttpRequest req, RawResponseWriter write)
+        private static void HandleScanLoginPost(RawHttpRequest req, RawResponseWriter write)
         {
             Dictionary<string, object> body = null;
             try { body = Json.Deserialize<Dictionary<string, object>>(Utf8NoBom.GetString(req.Body)); } catch { }
-            string pin = (body != null && body.ContainsKey("pin")) ? Convert.ToString(body["pin"]).Trim() : "";
+            string username = (body != null && body.ContainsKey("username") && body["username"] != null) ? Convert.ToString(body["username"]).Trim() : "";
+            string password = (body != null && body.ContainsKey("password") && body["password"] != null) ? Convert.ToString(body["password"]) : "";
 
-            bool ok = false;
-            lock (ConfigLock)
+            if (string.IsNullOrEmpty(password))
             {
-                ok = _config != null && FixedEq(_config.pin, pin);
+                SendJson(write, 400, "{\"ok\":false,\"error\":\"请输入登录密码\"}");
+                return;
+            }
+
+            string matchedUser;
+            bool hasUsers;
+            bool ok = Program.VerifyAccountPassword(username, password, out matchedUser, out hasUsers);
+            if (!hasUsers)
+            {
+                SendJson(write, 403, "{\"ok\":false,\"error\":\"电脑端尚未注册账号，请先在电脑端完成注册\"}");
+                return;
             }
             if (!ok)
             {
-                SendJson(write, 403, "{\"ok\":false,\"error\":\"配对码错误，请核对电脑端显示的 6 位数字\"}");
+                SendJson(write, 403, "{\"ok\":false,\"error\":\"密码错误，请输入英批宝账号密码\"}");
                 return;
             }
 
             string cookieVal = IssueScanSessionCookie();
             string secureAttr = req.IsHttps ? "; Secure" : "";
             string cookieHeader = "Set-Cookie: " + ScanCookieName + "=" + cookieVal + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=7776000" + secureAttr;
-            write(200, "OK", "application/json; charset=utf-8", Utf8NoBom.GetBytes("{\"ok\":true}"), new string[] { cookieHeader, "Cache-Control: no-store" });
+            var resp = new Dictionary<string, object>();
+            resp["ok"] = true;
+            resp["username"] = matchedUser ?? "";
+            write(200, "OK", "application/json; charset=utf-8", Utf8NoBom.GetBytes(Json.Serialize(resp)), new string[] { cookieHeader, "Cache-Control: no-store" });
         }
 
         private static void HandleBootstrapGet(RawHttpRequest req, RawResponseWriter write)
