@@ -38,6 +38,7 @@ New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
 $cfg = [ordered]@{
     public_health_url   = ""
     tunnel_service_name = $ServiceName
+    tunnel_ready_url    = "http://127.0.0.1:20241/ready"
     local_scan_url      = "https://127.0.0.1:7666/health"
     local_web_url       = "https://localhost:8666/login"
     app_exe             = "YingPiBao.exe"
@@ -55,6 +56,7 @@ if (Test-Path $cfgPath) {
         if ($existing) {
             if ($existing.public_health_url) { $cfg.public_health_url = [string]$existing.public_health_url }
             if ($existing.tunnel_service_name) { $cfg.tunnel_service_name = [string]$existing.tunnel_service_name }
+            if ($existing.tunnel_ready_url) { $cfg.tunnel_ready_url = [string]$existing.tunnel_ready_url }
             if ($existing.local_scan_url) { $cfg.local_scan_url = [string]$existing.local_scan_url }
             if ($existing.local_web_url) { $cfg.local_web_url = [string]$existing.local_web_url }
             if ($existing.app_exe) { $cfg.app_exe = [string]$existing.app_exe }

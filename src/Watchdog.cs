@@ -13,6 +13,7 @@ namespace YingPiBaoWatchdog
     {
         public string public_health_url { get; set; }
         public string tunnel_service_name { get; set; }
+        public string tunnel_ready_url { get; set; }
         public string local_scan_url { get; set; }
         public string local_web_url { get; set; }
         public string app_exe { get; set; }
@@ -27,6 +28,7 @@ namespace YingPiBaoWatchdog
         {
             public_health_url = "";
             tunnel_service_name = "Cloudflared";
+            tunnel_ready_url = "http://127.0.0.1:20241/ready";
             local_scan_url = "https://127.0.0.1:7666/health";
             local_web_url = "https://localhost:8666/login";
             app_exe = "YingPiBao.exe";
@@ -46,6 +48,7 @@ namespace YingPiBaoWatchdog
         public bool local_scan_ok { get; set; }
         public bool local_web_ok { get; set; }
         public bool service_ok { get; set; }
+        public bool tunnel_ready_ok { get; set; }
         public bool public_ok { get; set; }
         public int public_latency_ms { get; set; }
         public int consecutive_failures { get; set; }
@@ -129,10 +132,13 @@ namespace YingPiBaoWatchdog
                     localWebOk = ProbeUrl(_cfg.local_web_url, true, false, _cfg.timeout_ms, 2, 2000, out webErr, out dummyLatency);
                 }
 
-                // Step 2: Check and start tunnel Windows service if configured
+                // Step 2: Check tunnel Windows service and local /ready endpoint
                 bool hasSvc = !string.IsNullOrWhiteSpace(_cfg.tunnel_service_name);
+                bool hasReady = !string.IsNullOrWhiteSpace(_cfg.tunnel_ready_url);
                 bool serviceOk = true;
+                bool tunnelReadyOk = true;
                 svcErr = "";
+                string readyErr = "";
                 if (hasSvc)
                 {
                     serviceOk = IsWindowsServiceRunning(_cfg.tunnel_service_name, out svcErr);
@@ -144,7 +150,7 @@ namespace YingPiBaoWatchdog
                         if (StartWindowsService(_cfg.tunnel_service_name, 25000, out startErr))
                         {
                             recoveredSomething = true;
-                            Thread.Sleep(6000);
+                            Thread.Sleep(_cfg.recover_wait_ms > 0 ? _cfg.recover_wait_ms : 8000);
                             serviceOk = IsWindowsServiceRunning(_cfg.tunnel_service_name, out svcErr);
                         }
                         else
@@ -153,8 +159,24 @@ namespace YingPiBaoWatchdog
                         }
                     }
                 }
+                if (hasReady && serviceOk)
+                {
+                    tunnelReadyOk = ProbeUrl(_cfg.tunnel_ready_url, true, false, 5000, 2, 1500, out readyErr, out dummyLatency);
+                    if (!tunnelReadyOk && hasSvc)
+                    {
+                        AppendNote(actions, "隧道未就绪，重启 " + _cfg.tunnel_service_name);
+                        AppendNote(errors, "隧道就绪异常：" + readyErr);
+                        string rErr;
+                        RestartWindowsService(_cfg.tunnel_service_name, 25000, out rErr);
+                        if (!string.IsNullOrEmpty(rErr)) AppendNote(errors, "重启隧道报错：" + rErr);
+                        recoveredSomething = true;
+                        Thread.Sleep(_cfg.recover_wait_ms > 0 ? _cfg.recover_wait_ms : 8000);
+                        serviceOk = IsWindowsServiceRunning(_cfg.tunnel_service_name, out svcErr);
+                        tunnelReadyOk = ProbeUrl(_cfg.tunnel_ready_url, true, false, 5000, 3, 2000, out readyErr, out dummyLatency);
+                    }
+                }
 
-                // Step 3: Check public tunnel health URL if configured
+                // Step 3: Check public tunnel health URL (informational when local + tunnel /ready are already healthy)
                 bool hasPub = !string.IsNullOrWhiteSpace(_cfg.public_health_url);
                 bool publicOk = true;
                 pubErr = "";
@@ -162,47 +184,18 @@ namespace YingPiBaoWatchdog
                 if (hasPub)
                 {
                     publicOk = ProbePublicUrl(_cfg.public_health_url, _cfg.timeout_ms, _cfg.retry_count, _cfg.retry_delay_ms, out pubErr, out pubLatency);
-                    if (!publicOk)
+                    if (!publicOk && (!localScanOk || !localWebOk || !serviceOk || !tunnelReadyOk))
                     {
                         AppendNote(errors, "公网断连：" + pubErr);
-                        if (hasSvc)
-                        {
-                            AppendNote(actions, "重启隧道服务 " + _cfg.tunnel_service_name);
-                            string rErr;
-                            RestartWindowsService(_cfg.tunnel_service_name, 25000, out rErr);
-                            if (!string.IsNullOrEmpty(rErr)) AppendNote(errors, "重启隧道报错：" + rErr);
-                            recoveredSomething = true;
-                            Thread.Sleep(_cfg.recover_wait_ms > 0 ? _cfg.recover_wait_ms : 8000);
-                            serviceOk = IsWindowsServiceRunning(_cfg.tunnel_service_name, out svcErr);
-                            publicOk = ProbePublicUrl(_cfg.public_health_url, _cfg.timeout_ms, 2, 3000, out pubErr, out pubLatency);
-                        }
-
-                        // Still down: restart main app + tunnel service together
-                        if (!publicOk)
-                        {
-                            AppendNote(actions, "联动重启 YingPiBao.exe 与 " + (hasSvc ? _cfg.tunnel_service_name : "服务"));
-                            RestartMainApp();
-                            recoveredSomething = true;
-                            Thread.Sleep(4500);
-                            localScanOk = ProbeUrl(_cfg.local_scan_url, true, true, _cfg.timeout_ms, 2, 2000, out scanErr, out dummyLatency);
-                            localWebOk = ProbeUrl(_cfg.local_web_url, true, false, _cfg.timeout_ms, 2, 2000, out webErr, out dummyLatency);
-                            if (hasSvc)
-                            {
-                                string rErr2;
-                                RestartWindowsService(_cfg.tunnel_service_name, 25000, out rErr2);
-                                Thread.Sleep(_cfg.recover_wait_ms > 0 ? _cfg.recover_wait_ms : 8000);
-                                serviceOk = IsWindowsServiceRunning(_cfg.tunnel_service_name, out svcErr);
-                            }
-                            publicOk = ProbePublicUrl(_cfg.public_health_url, _cfg.timeout_ms, 2, 3000, out pubErr, out pubLatency);
-                        }
                     }
                 }
 
-                bool healthy = localScanOk && localWebOk && serviceOk && publicOk;
-                status.healthy = healthy;
+                bool coreHealthy = localScanOk && localWebOk && serviceOk && tunnelReadyOk;
+                status.healthy = coreHealthy;
                 status.local_scan_ok = localScanOk;
                 status.local_web_ok = localWebOk;
                 status.service_ok = serviceOk;
+                status.tunnel_ready_ok = tunnelReadyOk;
                 status.public_ok = publicOk;
                 status.public_latency_ms = pubLatency;
 
@@ -213,15 +206,22 @@ namespace YingPiBaoWatchdog
                     status.last_recovery_action = actions.ToString();
                 }
 
-                if (healthy)
+                if (coreHealthy && publicOk)
                 {
                     status.consecutive_failures = 0;
                     status.last_error = "";
                     string msg = recoveredSomething
-                        ? string.Format("[已自愈] 动作：{0} | 复检全部正常（本地7666/8666/隧道/公网，延迟 {1}ms）", actions.ToString(), pubLatency)
-                        : string.Format("[正常] 本地7666=OK 本地8666=OK 服务={0} 公网={1}({2}ms)",
-                            hasSvc ? "OK" : "跳过", hasPub ? "OK" : "跳过", pubLatency);
+                        ? string.Format("[已自愈] 动作：{0} | 复检全部正常（本地7666/8666/隧道就绪/公网，延迟 {1}ms）", actions.ToString(), pubLatency)
+                        : string.Format("[正常] 本地7666=OK 本地8666=OK 服务={0} 隧道={1} 公网={2}({3}ms)",
+                            hasSvc ? "OK" : "跳过", hasReady ? "OK" : "跳过", hasPub ? "OK" : "跳过", pubLatency);
                     WriteLog(msg);
+                }
+                else if (coreHealthy && !publicOk)
+                {
+                    status.consecutive_failures = 0;
+                    string hint = "本地与隧道均已就绪，但本机探测公网域名失败（可能未开代理、DNS 返回 Fake-IP 或域名在国内直连受阻）：" + pubErr;
+                    status.last_error = hint;
+                    WriteLog(string.Format("[提示] {0}", hint));
                 }
                 else
                 {
@@ -229,6 +229,7 @@ namespace YingPiBaoWatchdog
                     if (!localScanOk && !string.IsNullOrEmpty(scanErr)) AppendNote(errors, "复检7666：" + scanErr);
                     if (!localWebOk && !string.IsNullOrEmpty(webErr)) AppendNote(errors, "复检8666：" + webErr);
                     if (!serviceOk && !string.IsNullOrEmpty(svcErr)) AppendNote(errors, "复检服务：" + svcErr);
+                    if (!tunnelReadyOk && !string.IsNullOrEmpty(readyErr)) AppendNote(errors, "复检隧道：" + readyErr);
                     if (!publicOk && !string.IsNullOrEmpty(pubErr)) AppendNote(errors, "复检公网：" + pubErr);
                     status.last_error = errors.ToString();
                     WriteLog(string.Format("[异常] 连续失败 {0} 次 | 动作：{1} | 详情：{2}",
@@ -238,7 +239,7 @@ namespace YingPiBaoWatchdog
                 }
 
                 SaveStatus(status);
-                return healthy ? 0 : 1;
+                return coreHealthy ? 0 : 1;
             }
         }
 
@@ -252,6 +253,7 @@ namespace YingPiBaoWatchdog
                     var loaded = Json.Deserialize<WatchdogConfig>(raw);
                     if (loaded != null)
                     {
+                        if (string.IsNullOrWhiteSpace(loaded.tunnel_ready_url)) loaded.tunnel_ready_url = "http://127.0.0.1:20241/ready";
                         if (string.IsNullOrWhiteSpace(loaded.local_scan_url)) loaded.local_scan_url = "https://127.0.0.1:7666/health";
                         if (string.IsNullOrWhiteSpace(loaded.local_web_url)) loaded.local_web_url = "https://localhost:8666/login";
                         if (string.IsNullOrWhiteSpace(loaded.app_exe)) loaded.app_exe = "YingPiBao.exe";
