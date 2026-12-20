@@ -296,7 +296,7 @@ namespace YingPiBao
             double frameW = PrintableWidthMm; // 182 mm
             double rowStep = 6.8;
             double frameH = Math.Max(60.0, rowsPerCol * rowStep + 10.4);
-            double rx = 2.65;
+            double rx = 2.0;
             double ry = 1.85;
 
             // Top-right 3 Student ID hand-writing boxes (3 x 10.0mm) directly ABOVE thick black outer frame
@@ -318,7 +318,7 @@ namespace YingPiBao
             // Thick sharp-corner outer black rectangle
             DrawStrokeRect(sb, xFrame, yFrame, frameW, frameH, 2.5);
 
-            // Inner top-right separator lines & 3-col x 10-row flattened oval Student ID bubbles
+            // Inner top-right separator lines & 3-col x 10-row rectangular Student ID boxes
             // with crisp vertical divider lines between each digit strip!
             if (drawStudentId)
             {
@@ -346,7 +346,7 @@ namespace YingPiBao
             double objAreaX = xFrame + 2.5; // 16.5 mm
             double objAreaW = 147.0;
             double colPitch = objAreaW / 4.0; // 36.75 mm
-            double bubblePitch = 7.1;
+            double bubblePitch = 6.4;
             double firstRowCY = yFrame + 8.4;
 
             int numCols = (questions.Count + rowsPerCol - 1) / rowsPerCol;
@@ -368,7 +368,7 @@ namespace YingPiBao
                 if (maxOptsInCol > 5) maxOptsInCol = 5;
 
                 double colX = objAreaX + c * colPitch;
-                double firstOvalCX = colX + 10.2;
+                double firstBoxCX = colX + 9.6;
 
                 for (int i = startIdx; i < endIdx; i++)
                 {
@@ -385,7 +385,7 @@ namespace YingPiBao
 
                     for (int s = 0; s < maxOptsInCol; s++)
                     {
-                        double cx = firstOvalCX + s * bubblePitch;
+                        double cx = firstBoxCX + s * bubblePitch;
                         if (s < opts.Count)
                         {
                             DrawCenteredRect(sb, cx, cy, rx, ry, 1.0);
