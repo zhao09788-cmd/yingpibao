@@ -1287,6 +1287,12 @@
           }
           html += '</div></details>';
         }
+        var annPdfUrl = '/api/scan/annotation-pdf?exam_id=' + encodeURIComponent(editingRec.exam_id) + '&id=' + encodeURIComponent(editingRec.id) + '&mode=full';
+        html += '<div class="edit-q-row" style="background:#FFF8F8; border-color:#F0B5B3;">' +
+          '<div class="edit-q-top"><strong style="color:var(--coral);">教师留痕批注（写入打印 PDF）</strong>' +
+          '<a class="btn btn-outline btn-sm" href="' + annPdfUrl + '" target="_blank" style="text-decoration:none; color:var(--coral); border-color:#EBA8A8;">打印/预览 PDF</a></div>' +
+          '<textarea class="textarea-box" id="ed-teacher-note" placeholder="可输入该生订正要求与面批建议...">' + esc(editingRec.teacher_note || "") + '</textarea>' +
+          '</div>';
 
         // Fill items
         if (editingRec.fill_items && editingRec.fill_items.length) {
@@ -1357,6 +1363,8 @@
         var body = document.getElementById("drawer-body");
         editingRec.student_no = document.getElementById("ed-no").value.trim();
         editingRec.student_name = document.getElementById("ed-name").value.trim();
+        var noteEl = document.getElementById("ed-teacher-note");
+        if (noteEl) editingRec.teacher_note = noteEl.value.trim();
 
         body.querySelectorAll(".ed-f-score").forEach(function (inp) {
           var fi = parseInt(inp.dataset.fi, 10);

@@ -763,6 +763,22 @@ namespace YingPiBao
                 {
                     HandleAnalyticsStudentAiPost(request, response);
                 }
+                else if (method == "GET" && path == "/api/annotations/pdf")
+                {
+                    HandleAnnotationPdfGet(request, response);
+                }
+                else if (method == "GET" && path == "/api/annotations/batch-pdf")
+                {
+                    HandleAnnotationBatchPdfGet(request, response);
+                }
+                else if (method == "GET" && path == "/api/annotations/batch-zip")
+                {
+                    HandleAnnotationBatchZipGet(request, response);
+                }
+                else if (method == "POST" && path == "/api/annotations/note")
+                {
+                    HandleAnnotationNotePost(request, response);
+                }
                 else if (method == "GET" && path == "/login")
                 {
                     HandleLoginGet(request, response);
@@ -1693,6 +1709,199 @@ namespace YingPiBao
                 return;
             }
             SendJson(response, 200, Json.Serialize(ScanServer.GetConnectInfo()));
+        }
+
+        private static List<StudentGradeRecord> SortAnnotationTargets(List<StudentGradeRecord> list, string sortBy)
+        {
+            string s = (sortBy ?? "no").Trim().ToLowerInvariant();
+            list.Sort(delegate(StudentGradeRecord a, StudentGradeRecord b)
+            {
+                if (s == "score" || s == "rank" || s == "grade_rank")
+                {
+                    int cmp = b.total_score.CompareTo(a.total_score);
+                    if (cmp != 0) return cmp;
+                }
+                else if (s == "seq")
+                {
+                    int cmp = a.scan_seq.CompareTo(b.scan_seq);
+                    if (cmp != 0) return cmp;
+                }
+                int cNo = string.Compare(a.student_no ?? "", b.student_no ?? "", StringComparison.Ordinal);
+                return cNo != 0 ? cNo : a.scan_seq.CompareTo(b.scan_seq);
+            });
+            return list;
+        }
+
+        private static void SendPdfBytes(HttpListenerResponse response, byte[] pdfBytes, string fileName, bool download)
+        {
+            response.StatusCode = 200;
+            response.ContentType = "application/pdf";
+            response.Headers.Add("Cache-Control", "no-store");
+            string disp = download ? "attachment" : "inline";
+            response.Headers.Add("Content-Disposition", disp + "; filename*=UTF-8''" + Uri.EscapeDataString(fileName));
+            response.ContentLength64 = pdfBytes.Length;
+            response.OutputStream.Write(pdfBytes, 0, pdfBytes.Length);
+        }
+
+        private static void HandleAnnotationPdfGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null) { SendText(response, 401, "未登录"); return; }
+
+            string examId = request.QueryString["exam_id"] ?? "";
+            string recordId = request.QueryString["id"] ?? "";
+            string mode = request.QueryString["mode"] ?? "full";
+            bool download = request.QueryString["download"] == "1";
+
+            StudentGradeRecord rec = GradingManager.GetRecord(recordId);
+            if (rec == null || (!string.IsNullOrEmpty(examId) && rec.exam_id != examId))
+            {
+                SendText(response, 404, "未找到该学生的成绩记录");
+                return;
+            }
+
+            List<ClassRecord> classes;
+            List<ExamRecord> exams;
+            lock (DataLock)
+            {
+                classes = LoadClassesUnlocked();
+                exams = LoadExamsUnlocked();
+            }
+            var exam = exams.Find(delegate(ExamRecord e) { return e.id == rec.exam_id; });
+            var allRecords = GradingManager.ListRecords("", "");
+
+            byte[] pdfBytes = AnnotationPdf.GenerateForStudent(exam, rec, classes, exams, allRecords, mode);
+            string fname = (string.IsNullOrWhiteSpace(rec.student_no) ? "000" : rec.student_no.Trim()) + "_" +
+                           (string.IsNullOrWhiteSpace(rec.student_name) ? "学生" : rec.student_name.Trim()) + "_留痕批注.pdf";
+            SendPdfBytes(response, pdfBytes, fname, download);
+        }
+
+        private static void HandleAnnotationBatchPdfGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null) { SendText(response, 401, "未登录"); return; }
+
+            string examId = request.QueryString["exam_id"] ?? "";
+            string classId = request.QueryString["class_id"] ?? "";
+            if (string.Equals(classId, "all", StringComparison.OrdinalIgnoreCase)) classId = "";
+            string sortBy = request.QueryString["sort"] ?? "no";
+            string mode = request.QueryString["mode"] ?? "full";
+            bool duplex = request.QueryString["duplex"] == "1" || string.Equals(request.QueryString["duplex"], "true", StringComparison.OrdinalIgnoreCase);
+            bool download = request.QueryString["download"] == "1";
+
+            List<ClassRecord> classes;
+            List<ExamRecord> exams;
+            lock (DataLock)
+            {
+                classes = LoadClassesUnlocked();
+                exams = LoadExamsUnlocked();
+            }
+            var exam = exams.Find(delegate(ExamRecord e) { return e.id == examId; });
+            if (exam == null) { SendText(response, 404, "未找到测验"); return; }
+
+            var allRecords = GradingManager.ListRecords("", "");
+            var targets = new List<StudentGradeRecord>();
+            for (int i = 0; i < allRecords.Count; i++)
+            {
+                var r = allRecords[i];
+                if (r.exam_id != examId) continue;
+                if (!string.IsNullOrEmpty(classId) && r.class_id != classId) continue;
+                targets.Add(r);
+            }
+            targets = SortAnnotationTargets(targets, sortBy);
+
+            byte[] pdfBytes = AnnotationPdf.GenerateBatchPdf(exam, targets, classes, exams, allRecords, mode, duplex);
+            string clsSuffix = "";
+            if (!string.IsNullOrEmpty(classId))
+            {
+                var cls = classes.Find(delegate(ClassRecord c) { return c.id == classId; });
+                if (cls != null && !string.IsNullOrWhiteSpace(cls.name)) clsSuffix = "_" + cls.name.Trim();
+            }
+            string fname = (string.IsNullOrWhiteSpace(exam.title) ? "测验" : exam.title.Trim()) + clsSuffix + "_留痕批注批量打印.pdf";
+            SendPdfBytes(response, pdfBytes, fname, download);
+        }
+
+        private static void HandleAnnotationBatchZipGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null) { SendText(response, 401, "未登录"); return; }
+
+            string examId = request.QueryString["exam_id"] ?? "";
+            string classId = request.QueryString["class_id"] ?? "";
+            if (string.Equals(classId, "all", StringComparison.OrdinalIgnoreCase)) classId = "";
+            string sortBy = request.QueryString["sort"] ?? "no";
+            string mode = request.QueryString["mode"] ?? "full";
+
+            List<ClassRecord> classes;
+            List<ExamRecord> exams;
+            lock (DataLock)
+            {
+                classes = LoadClassesUnlocked();
+                exams = LoadExamsUnlocked();
+            }
+            var exam = exams.Find(delegate(ExamRecord e) { return e.id == examId; });
+            if (exam == null) { SendText(response, 404, "未找到测验"); return; }
+
+            var allRecords = GradingManager.ListRecords("", "");
+            var targets = new List<StudentGradeRecord>();
+            for (int i = 0; i < allRecords.Count; i++)
+            {
+                var r = allRecords[i];
+                if (r.exam_id != examId) continue;
+                if (!string.IsNullOrEmpty(classId) && r.class_id != classId) continue;
+                targets.Add(r);
+            }
+            targets = SortAnnotationTargets(targets, sortBy);
+
+            int count;
+            byte[] zipBytes = AnnotationPdf.GenerateBatchZip(exam, targets, classes, exams, allRecords, mode, out count);
+            string clsSuffix = "";
+            if (!string.IsNullOrEmpty(classId))
+            {
+                var cls = classes.Find(delegate(ClassRecord c) { return c.id == classId; });
+                if (cls != null && !string.IsNullOrWhiteSpace(cls.name)) clsSuffix = "_" + cls.name.Trim();
+            }
+            string fname = (string.IsNullOrWhiteSpace(exam.title) ? "测验" : exam.title.Trim()) + clsSuffix + "_每人留痕批注PDF.zip";
+            response.StatusCode = 200;
+            response.ContentType = "application/zip";
+            response.Headers.Add("Cache-Control", "no-store");
+            response.Headers.Add("Content-Disposition", "attachment; filename*=UTF-8''" + Uri.EscapeDataString(fname));
+            response.ContentLength64 = zipBytes.Length;
+            response.OutputStream.Write(zipBytes, 0, zipBytes.Length);
+        }
+
+        private static void HandleAnnotationNotePost(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+            byte[] bodyBytes;
+            bool tooLarge;
+            if (!TryReadBody(request, out bodyBytes, out tooLarge))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"请求无效\"}");
+                return;
+            }
+            Dictionary<string, object> body = null;
+            try { body = Json.Deserialize<Dictionary<string, object>>(Utf8NoBom.GetString(bodyBytes)); } catch { }
+            string id = (body != null && body.ContainsKey("id") && body["id"] != null) ? Convert.ToString(body["id"]).Trim() : "";
+            string note = (body != null && body.ContainsKey("teacher_note") && body["teacher_note"] != null) ? Convert.ToString(body["teacher_note"]) : "";
+
+            string err;
+            var updated = GradingManager.UpdateTeacherNote(id, note, out err);
+            if (updated == null)
+            {
+                SendJson(response, 404, Json.Serialize(new Dictionary<string, object> { { "ok", false }, { "error", err ?? "保存失败" } }));
+                return;
+            }
+            SendJson(response, 200, Json.Serialize(new Dictionary<string, object> {
+                { "ok", true },
+                { "id", updated.id },
+                { "teacher_note", updated.teacher_note ?? "" }
+            }));
         }
 
         private static void HandleAnalyticsOverviewGet(HttpListenerRequest request, HttpListenerResponse response)

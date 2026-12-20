@@ -402,6 +402,7 @@
                 '<a class="btn-outline btn-sm" href="/api/exams/pdf?id=' + encodeURIComponent(ex.id) + '&download=1">下载答题卡</a>' +
                 '<a class="btn-outline btn-sm" href="/analytics?exam=' + encodeURIComponent(ex.id) + '">查看学情</a>' +
                 '<button type="button" class="btn-outline btn-sm" data-sheet-id="' + escapeHtml(ex.id) + '">编辑答题卡</button>' +
+                '<button type="button" class="btn-outline btn-sm" data-ann-id="' + escapeHtml(ex.id) + '" data-ann-title="' + escapeHtml(ex.title) + '">留痕批注 PDF</button>' +
                 '<button type="button" class="btn-outline btn-sm" data-hd-id="' + escapeHtml(ex.id) + '" data-hd-title="' + escapeHtml(ex.title) + '">高清答题卡存档</button>' +
                 '<button type="button" class="btn-outline btn-sm" data-edit-id="' + escapeHtml(ex.id) + '">编辑答案</button>' +
                 '<button type="button" class="btn-danger-ghost" data-del-id="' + escapeHtml(ex.id) + '" data-del-title="' + escapeHtml(ex.title) + '">删除</button>' +
@@ -433,6 +434,12 @@
         for (var hi = 0; hi < hdBtns.length; hi++) {
           hdBtns[hi].addEventListener("click", function () {
             openHdArchiveModal(this.getAttribute("data-hd-id"), this.getAttribute("data-hd-title"));
+          });
+        }
+        var annBtns = container.querySelectorAll("[data-ann-id]");
+        for (var ai = 0; ai < annBtns.length; ai++) {
+          annBtns[ai].addEventListener("click", function () {
+            openAnnotationModal(this.getAttribute("data-ann-id"), this.getAttribute("data-ann-title"));
           });
         }
         var delBtns = container.querySelectorAll("[data-del-id]");
@@ -1886,6 +1893,39 @@
     })();
   </script>
 
+  <div class="modal-backdrop hidden" id="annotation-modal" role="dialog" aria-modal="true">
+    <div class="modal-panel" style="max-width:960px; width:100%; max-height:92vh; display:flex; flex-direction:column; overflow:hidden;">
+      <div class="modal-head">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <h3 class="modal-title" id="ann-modal-title">学生留痕批注 PDF</h3>
+          <span class="badge badge-teal" id="ann-modal-count">0 人</span>
+        </div>
+        <button type="button" class="modal-close" id="btn-ann-close" aria-label="关闭">&times;</button>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:10px 0 12px; border-bottom:1px solid var(--divider); margin-bottom:12px;">
+        <select id="ann-class-sel" class="form-select" style="width:150px; padding:6px 8px; font-size:13px;"><option value="">全部班级</option></select>
+        <select id="ann-sort-sel" class="form-select" style="width:130px; padding:6px 8px; font-size:13px;">
+          <option value="no">按学号</option>
+          <option value="rank">按成绩排名</option>
+          <option value="seq">按扫描顺序</option>
+        </select>
+        <select id="ann-mode-sel" class="form-select" style="width:150px; padding:6px 8px; font-size:13px;">
+          <option value="full">原卷红笔 + 详批单</option>
+          <option value="report">仅详批报告单</option>
+          <option value="sheet">仅原卷红笔页</option>
+        </select>
+        <label style="display:inline-flex; align-items:center; gap:5px; font-size:12.5px; color:var(--ink-secondary); cursor:pointer;">
+          <input type="checkbox" id="ann-duplex-chk" checked /> 双面打印防串页
+        </label>
+        <div style="margin-left:auto; display:flex; gap:8px; flex-wrap:wrap;">
+          <a class="btn-primary btn-sm" id="btn-ann-batch-pdf" href="#" target="_blank" style="text-decoration:none;">批量合并打印 PDF</a>
+          <a class="btn-outline btn-sm" id="btn-ann-batch-zip" href="#" style="text-decoration:none;">打包每人 PDF (.zip)</a>
+        </div>
+      </div>
+      <div class="modal-body" id="ann-modal-body" style="overflow-y:auto; padding-right:4px;"></div>
+    </div>
+  </div>
+
   <div class="modal-backdrop hidden" id="hd-archive-modal" role="dialog" aria-modal="true">
     <div class="modal-panel" style="max-width:900px; width:100%; max-height:90vh; display:flex; flex-direction:column; overflow:hidden;">
       <div class="modal-head">
@@ -1946,6 +1986,139 @@
             }
           });
       });
+      document.getElementById("btn-ann-close").addEventListener("click", function () {
+        document.getElementById("annotation-modal").classList.add("hidden");
+      });
+
+      var annState = { examId: "", examTitle: "", records: [] };
+
+      function buildAnnBatchLinks() {
+        var cls = document.getElementById("ann-class-sel").value;
+        var sort = document.getElementById("ann-sort-sel").value;
+        var mode = document.getElementById("ann-mode-sel").value;
+        var duplex = document.getElementById("ann-duplex-chk").checked ? "1" : "0";
+        var q = "exam_id=" + encodeURIComponent(annState.examId) +
+                "&class_id=" + encodeURIComponent(cls) +
+                "&sort=" + encodeURIComponent(sort) +
+                "&mode=" + encodeURIComponent(mode);
+        document.getElementById("btn-ann-batch-pdf").href = "/api/annotations/batch-pdf?" + q + "&duplex=" + duplex;
+        document.getElementById("btn-ann-batch-zip").href = "/api/annotations/batch-zip?" + q;
+      }
+
+      function renderAnnotationList() {
+        buildAnnBatchLinks();
+        var body = document.getElementById("ann-modal-body");
+        var cls = document.getElementById("ann-class-sel").value;
+        var sort = document.getElementById("ann-sort-sel").value;
+        var mode = document.getElementById("ann-mode-sel").value;
+        var list = annState.records.filter(function (r) { return !cls || r.class_id === cls; });
+        list.sort(function (a, b) {
+          if (sort === "rank") return (b.total_score || 0) - (a.total_score || 0);
+          if (sort === "seq") return (a.scan_seq || 0) - (b.scan_seq || 0);
+          return String(a.student_no || "").localeCompare(String(b.student_no || ""));
+        });
+        document.getElementById("ann-modal-count").textContent = list.length + " 人";
+        if (!list.length) {
+          body.innerHTML = '<div class="alert-inline alert-warn">该筛选条件下暂无已批改学生记录。请先通过手机扫描端（7666）完成批改。</div>';
+          return;
+        }
+        var html = '<div style="display:flex; flex-direction:column; gap:10px;">';
+        for (var i = 0; i < list.length; i++) {
+          var r = list[i];
+          var pdfUrl = "/api/annotations/pdf?exam_id=" + encodeURIComponent(r.exam_id) + "&id=" + encodeURIComponent(r.id) + "&mode=" + encodeURIComponent(mode);
+          html +=
+            '<div style="border:1px solid var(--divider); border-radius:12px; padding:12px; background:#FFFEFB; display:flex; flex-direction:column; gap:8px;">' +
+              '<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">' +
+                '<div>' +
+                  '<strong style="font-size:14.5px;">' + escapeHtml(r.student_no || "") + ' ' + escapeHtml(r.student_name || "") + '</strong>' +
+                  '<span style="font-size:12px; color:var(--ink-muted); margin-left:8px;">' + escapeHtml(r.class_name || "") + ' · 选 ' + r.objective_score + ' / 填 ' + r.fill_score + ' / 作 ' + r.essay_score + '</span>' +
+                '</div>' +
+                '<div style="display:flex; align-items:center; gap:8px;">' +
+                  '<span class="badge badge-teal" style="font-size:13px;">总分 ' + r.total_score + ' / ' + r.total_max + '</span>' +
+                  '<a class="btn-primary btn-sm" href="' + pdfUrl + '" target="_blank" style="text-decoration:none;">预览 / 打印 PDF</a>' +
+                  '<a class="btn-outline btn-sm" href="' + pdfUrl + '&download=1" style="text-decoration:none;">下载</a>' +
+                '</div>' +
+              '</div>' +
+              '<div style="display:flex; gap:8px; align-items:center;">' +
+                '<input type="text" class="form-input ann-note-inp" data-id="' + escapeHtml(r.id) + '" value="' + escapeHtml(r.teacher_note || "") + '" placeholder="教师留痕批注（写入打印 PDF，例如：注意过去式动词变形，请订正第 21、44 题）" style="flex:1; padding:6px 10px; font-size:12.5px;" />' +
+                '<button type="button" class="btn-outline btn-sm btn-save-ann-note" data-id="' + escapeHtml(r.id) + '">保存批注</button>' +
+              '</div>' +
+            '</div>';
+        }
+        html += '</div>';
+        body.innerHTML = html;
+
+        body.querySelectorAll(".btn-save-ann-note").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var id = this.getAttribute("data-id");
+            var inp = body.querySelector('.ann-note-inp[data-id="' + id + '"]');
+            var note = inp ? inp.value : "";
+            var b = this;
+            b.disabled = true; b.textContent = "保存中...";
+            fetch("/api/annotations/note", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ id: id, teacher_note: note })
+            })
+              .then(function (r) { return r.json(); })
+              .then(function (d) {
+                b.disabled = false;
+                if (d && d.ok) {
+                  for (var k = 0; k < annState.records.length; k++) {
+                    if (annState.records[k].id === id) annState.records[k].teacher_note = d.teacher_note || "";
+                  }
+                  b.textContent = "已保存 ✓";
+                  setTimeout(function () { b.textContent = "保存批注"; }, 1400);
+                } else {
+                  b.textContent = "保存批注";
+                  alert((d && d.error) || "保存失败");
+                }
+              })
+              .catch(function () { b.disabled = false; b.textContent = "保存批注"; });
+          });
+        });
+      }
+
+      document.getElementById("ann-class-sel").addEventListener("change", renderAnnotationList);
+      document.getElementById("ann-sort-sel").addEventListener("change", renderAnnotationList);
+      document.getElementById("ann-mode-sel").addEventListener("change", renderAnnotationList);
+      document.getElementById("ann-duplex-chk").addEventListener("change", buildAnnBatchLinks);
+
+      window.openAnnotationModal = function (examId, examTitle) {
+        annState.examId = examId;
+        annState.examTitle = examTitle || "测验";
+        annState.records = [];
+        document.getElementById("ann-modal-title").textContent = annState.examTitle + " · 学生留痕批注 PDF";
+        document.getElementById("ann-modal-count").textContent = "加载中...";
+        document.getElementById("ann-modal-body").innerHTML = '<div class="loading-text">正在读取学生成绩记录...</div>';
+        document.getElementById("annotation-modal").classList.remove("hidden");
+        fetch("/api/scan/records?exam_id=" + encodeURIComponent(examId), { credentials: "same-origin" })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (!d || !d.ok) {
+              document.getElementById("ann-modal-body").innerHTML = '<div class="alert-inline alert-error">读取记录失败</div>';
+              return;
+            }
+            annState.records = d.records || [];
+            var clsMap = {};
+            var clsHtml = '<option value="">全部班级</option>';
+            for (var i = 0; i < annState.records.length; i++) {
+              var cid = annState.records[i].class_id || "";
+              var cname = annState.records[i].class_name || "";
+              if (cid && !clsMap[cid]) {
+                clsMap[cid] = true;
+                clsHtml += '<option value="' + escapeHtml(cid) + '">' + escapeHtml(cname || cid) + '</option>';
+              }
+            }
+            document.getElementById("ann-class-sel").innerHTML = clsHtml;
+            renderAnnotationList();
+          })
+          .catch(function () {
+            document.getElementById("ann-modal-body").innerHTML = '<div class="alert-inline alert-error">网络错误，请重试。</div>';
+          });
+      };
+
       document.getElementById("btn-hd-close").addEventListener("click", function () {
         document.getElementById("hd-archive-modal").classList.add("hidden");
       });

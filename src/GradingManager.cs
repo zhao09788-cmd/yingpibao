@@ -93,6 +93,7 @@ namespace YingPiBao
         public bool has_header_img { get; set; }
         public bool has_subjective_img { get; set; }
         public bool has_hd_img { get; set; }
+        public string teacher_note { get; set; }
 
         public StudentGradeRecord()
         {
@@ -109,6 +110,7 @@ namespace YingPiBao
             subjective_status = "none";
             subjective_error = "";
             subjective_completed_at = "";
+            teacher_note = "";
             objective_items = new List<GradeObjectiveItem>();
             fill_items = new List<GradeFillItem>();
             essay_items = new List<GradeEssayItem>();
@@ -143,6 +145,7 @@ namespace YingPiBao
         public List<GradeObjectiveItem> objective_items { get; set; }
         public List<GradeFillItem> fill_items { get; set; }
         public List<GradeEssayItem> essay_items { get; set; }
+        public string teacher_note { get; set; }
     }
 
     public static class GradingManager
@@ -700,6 +703,7 @@ namespace YingPiBao
                 if (req.student_name != null) target.student_name = req.student_name.Trim();
                 if (req.class_id != null) target.class_id = req.class_id.Trim();
                 if (req.class_name != null) target.class_name = req.class_name.Trim();
+                if (req.teacher_note != null) target.teacher_note = req.teacher_note.Trim();
 
                 if (req.objective_items != null && req.objective_items.Count > 0)
                 {
@@ -764,6 +768,33 @@ namespace YingPiBao
                     target.subjective_status = "done";
                     target.subjective_error = "";
                 }
+                SaveAllUnlocked(all);
+                return target;
+            }
+        }
+
+        public static StudentGradeRecord UpdateTeacherNote(string recordId, string note, out string error)
+        {
+            error = null;
+            if (string.IsNullOrWhiteSpace(recordId))
+            {
+                error = "缺少成绩记录 ID。";
+                return null;
+            }
+            lock (GradeLock)
+            {
+                var all = LoadAllUnlocked();
+                StudentGradeRecord target = null;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    if (all[i].id == recordId) { target = all[i]; break; }
+                }
+                if (target == null)
+                {
+                    error = "未找到该学生的成绩记录。";
+                    return null;
+                }
+                target.teacher_note = (note ?? "").Trim();
                 SaveAllUnlocked(all);
                 return target;
             }

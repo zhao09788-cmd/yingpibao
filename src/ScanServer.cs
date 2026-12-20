@@ -1199,6 +1199,10 @@ namespace YingPiBao
             {
                 HandleHdZipGet(query, write);
             }
+            else if (method == "GET" && path == "/api/scan/annotation-pdf")
+            {
+                HandleScanAnnotationPdfGet(query, write);
+            }
             else
             {
                 write(404, "Not Found", "text/plain; charset=utf-8", Utf8NoBom.GetBytes("Not Found"), null);
@@ -1601,6 +1605,40 @@ namespace YingPiBao
                 headers.Add("Content-Disposition: attachment; filename=\"hd_sheet.jpg\"; filename*=UTF-8''" + encoded);
             }
             write(200, "OK", "image/jpeg", bytes, headers.ToArray());
+        }
+
+        private static void HandleScanAnnotationPdfGet(Dictionary<string, string> query, RawResponseWriter write)
+        {
+            string examId = query.ContainsKey("exam_id") ? query["exam_id"] : "";
+            string recordId = query.ContainsKey("id") ? query["id"] : "";
+            string mode = query.ContainsKey("mode") ? query["mode"] : "full";
+            bool download = query.ContainsKey("download") && query["download"] == "1";
+
+            StudentGradeRecord rec = GradingManager.GetRecord(recordId);
+            if (rec == null || (!string.IsNullOrEmpty(examId) && rec.exam_id != examId))
+            {
+                write(404, "Not Found", "text/plain; charset=utf-8", Utf8NoBom.GetBytes("未找到该学生成绩记录"), null);
+                return;
+            }
+
+            List<ClassRecord> classes;
+            List<ExamRecord> exams;
+            lock (Program.DataLock)
+            {
+                classes = Program.LoadClassesUnlocked();
+                exams = Program.LoadExamsUnlocked();
+            }
+            var exam = exams.Find(delegate(ExamRecord e) { return e.id == rec.exam_id; });
+            var allRecords = GradingManager.ListRecords("", "");
+
+            byte[] pdfBytes = AnnotationPdf.GenerateForStudent(exam, rec, classes, exams, allRecords, mode);
+            string fname = (string.IsNullOrWhiteSpace(rec.student_no) ? "000" : rec.student_no.Trim()) + "_" +
+                           (string.IsNullOrWhiteSpace(rec.student_name) ? "学生" : rec.student_name.Trim()) + "_留痕批注.pdf";
+            string disp = download ? "attachment" : "inline";
+            write(200, "OK", "application/pdf", pdfBytes, new string[] {
+                "Cache-Control: no-store",
+                "Content-Disposition: " + disp + "; filename*=UTF-8''" + Uri.EscapeDataString(fname)
+            });
         }
 
         private static void HandleHdZipGet(Dictionary<string, string> query, RawResponseWriter write)

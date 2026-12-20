@@ -151,6 +151,8 @@
             <span class="card-subtitle">点击任意学生行，查看个人成绩、年级/班级排名与专属分析</span>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <a class="btn-primary btn-sm" id="btn-ex-batch-ann-pdf" href="#" target="_blank" style="text-decoration:none;">批量打印留痕 PDF</a>
+            <a class="btn-outline btn-sm" id="btn-ex-batch-ann-zip" href="#" style="text-decoration:none;">打包每人 PDF (.zip)</a>
             <input type="text" class="form-input" id="ex-search" placeholder="搜索学号或姓名..." style="width:170px; padding:6px 10px; font-size:13px;" />
             <select class="form-select" id="ex-sort" style="width:132px; padding:6px 8px; font-size:13px;">
               <option value="grade_rank">按年级排名</option>
@@ -193,8 +195,10 @@
           </div>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <a class="btn-primary btn-sm" id="btn-stu-ann-print" href="#" target="_blank" style="text-decoration:none;">预览/打印留痕 PDF</a>
+          <a class="btn-outline btn-sm" id="btn-stu-ann-dl" href="#" style="text-decoration:none;">下载留痕 PDF</a>
           <a class="btn-outline btn-sm" id="btn-stu-hd-link" href="#" target="_blank" style="display:none; text-decoration:none;">查看高清答题卡</a>
-          <button type="button" class="btn-primary btn-sm" id="btn-stu-ai-gen">生成 AI 深度专属分析</button>
+          <button type="button" class="btn-outline btn-sm" id="btn-stu-ai-gen">生成 AI 深度专属分析</button>
         </div>
       </div>
 
@@ -226,6 +230,17 @@
         </div>
         <div class="an-analysis-box" id="stu-auto-analysis"></div>
         <div id="stu-ai-box" style="margin-top:14px;"></div>
+      </section>
+
+      <section class="card" style="margin-bottom:18px;">
+        <div class="card-head">
+          <div class="card-title-group">
+            <h2 class="card-title">教师留痕批注（自动写入打印 PDF）</h2>
+            <span class="card-subtitle">支持录入面批建议与订正要求，保存后立即同步到该生可打印的红笔留痕 PDF</span>
+          </div>
+          <button type="button" class="btn-primary btn-sm" id="btn-stu-save-note">保存批注</button>
+        </div>
+        <textarea class="textarea-input" id="stu-teacher-note" rows="3" style="min-height:76px;" placeholder="例如：单词拼写较稳，但动词过去式变形容易漏改，请重点订正第 21、44、51 题并请家长签字。"></textarea>
       </section>
 
       <section class="card" id="stu-detail-card">
@@ -558,6 +573,14 @@
         });
 
         var tbody = document.getElementById("ex-rank-tbody");
+        var bq = "exam_id=" + encodeURIComponent(currentExamData.exam.id) +
+                 "&class_id=" + encodeURIComponent(currentExamClassFilter === "all" ? "" : currentExamClassFilter) +
+                 "&sort=" + encodeURIComponent(sort === "grade_rank" ? "rank" : (sort === "student_no" ? "no" : "rank")) +
+                 "&mode=full";
+        var bPdfBtn = document.getElementById("btn-ex-batch-ann-pdf");
+        var bZipBtn = document.getElementById("btn-ex-batch-ann-zip");
+        if (bPdfBtn) bPdfBtn.href = "/api/annotations/batch-pdf?" + bq + "&duplex=1";
+        if (bZipBtn) bZipBtn.href = "/api/annotations/batch-zip?" + bq;
         if (!list.length) {
           tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding:24px; color:var(--ink-muted);">暂无已批改成绩记录</td></tr>';
           return;
@@ -618,6 +641,10 @@
         } else {
           hdLink.style.display = "none";
         }
+        var annBase = "/api/annotations/pdf?exam_id=" + encodeURIComponent(r.exam_id) + "&id=" + encodeURIComponent(r.id) + "&mode=full";
+        document.getElementById("btn-stu-ann-print").href = annBase;
+        document.getElementById("btn-stu-ann-dl").href = annBase + "&download=1";
+        document.getElementById("stu-teacher-note").value = r.teacher_note || "";
 
         var deltaStr = d.has_prev
           ? ((d.score_delta >= 0 ? "+" : "") + d.score_delta + " 分")
@@ -761,6 +788,32 @@
             btn.textContent = "生成 AI 深度专属分析";
             aiBox.innerHTML = '<div class="alert-inline alert-error">网络异常，请重试。</div>';
           });
+      });
+
+      document.getElementById("btn-stu-save-note").addEventListener("click", function () {
+        if (!currentStudentData || !currentStudentData.record) return;
+        var btn = this;
+        var note = document.getElementById("stu-teacher-note").value;
+        btn.disabled = true; btn.textContent = "保存中...";
+        fetch("/api/annotations/note", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: currentStudentData.record.id, teacher_note: note })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            btn.disabled = false;
+            if (d && d.ok) {
+              currentStudentData.record.teacher_note = d.teacher_note || "";
+              btn.textContent = "已保存 ✓";
+              setTimeout(function () { btn.textContent = "保存批注"; }, 1400);
+            } else {
+              btn.textContent = "保存批注";
+              alert((d && d.error) || "保存失败");
+            }
+          })
+          .catch(function () { btn.disabled = false; btn.textContent = "保存批注"; alert("网络错误，请重试"); });
       });
 
       document.getElementById("btn-copy-analysis").addEventListener("click", function () {
