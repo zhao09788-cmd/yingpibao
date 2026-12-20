@@ -6,7 +6,7 @@
   <title>英批宝 - 首页</title>
   <link rel="icon" href="/favicon.ico" />
   <link rel="icon" type="image/png" href="/icon.png" />
-  <link rel="stylesheet" href="/static/style.css?v=8" />
+  <link rel="stylesheet" href="/static/style.css?v=9" />
 </head>
 <body>
   <header class="topbar">
@@ -45,7 +45,10 @@
           <span class="class-summary-pill" id="class-summary">六年级英语</span>
         </div>
       </div>
-      <span class="demo-hint">当前展示本地示例数据，批改功能接入后自动同步</span>
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <button type="button" class="btn-primary btn-sm" id="btn-open-scan-pair" style="padding:8px 14px;">手机扫码批改（7666）</button>
+        <span class="demo-hint">当前展示本地示例数据，批改功能接入后自动同步</span>
+      </div>
     </section>
 
     <section class="dashboard-grid">
@@ -459,6 +462,55 @@
         .catch(function () {
           document.getElementById("pending-list").innerHTML = '<div class="loading-text">数据加载失败，请刷新页面重试。</div>';
         });
+    })();
+  </script>
+
+  <div class="modal-backdrop hidden" id="scan-pair-modal" role="dialog" aria-modal="true">
+    <div class="modal-panel" style="max-width:440px; text-align:center;">
+      <div class="modal-head">
+        <h3 class="modal-title">手机扫码批改（7666 端口）</h3>
+        <button type="button" class="modal-close" id="btn-pair-close" aria-label="关闭">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; align-items:center; gap:12px;">
+        <div style="font-size:13px; color:var(--ink-secondary); line-height:1.5;">确保 iPhone 与本机连接<strong>同一 Wi-Fi</strong>，用相机扫描下方二维码即可直达无感连扫批改端：</div>
+        <img id="pair-qr-img" alt="配对二维码" style="width:210px; height:210px; border:1px solid var(--divider); border-radius:12px; background:#fff; padding:8px;" />
+        <div style="font-size:13px; font-weight:700;" id="pair-url-text">正在读取局域网地址...</div>
+        <div style="padding:8px 18px; border-radius:10px; background:#FAF6EC; border:1px solid var(--divider); font-size:14px;">
+          手动配对码：<strong id="pair-pin-text" style="font-size:20px; letter-spacing:4px; color:var(--teal);">------</strong>
+        </div>
+        <div style="font-size:12px; color:var(--ink-muted); line-height:1.5; text-align:left; background:#FAF6EC; padding:9px 12px; border-radius:10px;">
+          <strong>iPhone Safari 首次打开提示：</strong>因局域网摄像头需要 HTTPS，若提示「此连接非私人连接」，点 <strong>「显示详细信息」→「访问此网站」</strong> 放行一次即可。
+        </div>
+        <div style="display:flex; gap:10px; width:100%;">
+          <a href="/mobile" class="btn-outline" style="flex:1; justify-content:center;">电脑端打开批改/改成绩</a>
+          <button type="button" class="btn-primary" id="btn-pair-copy" style="flex:1;">复制链接</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var modal = document.getElementById("scan-pair-modal");
+      var lastUrl = "";
+      document.getElementById("btn-open-scan-pair").addEventListener("click", function () {
+        modal.classList.remove("hidden");
+        document.getElementById("pair-qr-img").src = "/api/scan/qr?t=" + Date.now();
+        fetch("/api/scan/connect-info", { credentials: "same-origin" })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (!d || !d.ok) return;
+            lastUrl = d.pair_url || d.base_url || "";
+            document.getElementById("pair-url-text").textContent = d.base_url || "";
+            document.getElementById("pair-pin-text").textContent = d.pin || "------";
+          });
+      });
+      document.getElementById("btn-pair-close").addEventListener("click", function () { modal.classList.add("hidden"); });
+      document.getElementById("btn-pair-copy").addEventListener("click", function () {
+        if (!lastUrl) return;
+        if (navigator.clipboard) navigator.clipboard.writeText(lastUrl);
+        this.textContent = "已复制";
+        var b = this; setTimeout(function () { b.textContent = "复制链接"; }, 1500);
+      });
     })();
   </script>
 </body>

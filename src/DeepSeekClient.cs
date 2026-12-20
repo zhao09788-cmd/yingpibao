@@ -1430,5 +1430,243 @@ namespace YingPiBao
             if (val > max) return max;
             return val;
         }
+
+        public static SubjectiveGradeResponse GradeSubjectiveSheet(AppSettings settings, ExamRecord exam, byte[] headerJpeg, byte[] subjectiveJpeg)
+        {
+            var res = new SubjectiveGradeResponse();
+            if (settings == null || string.IsNullOrWhiteSpace(settings.api_key))
+            {
+                res.error = "尚未配置 DeepSeek API Key，请先在电脑端「设置」页面配置。";
+                return res;
+            }
+            if (exam == null || exam.sections == null)
+            {
+                res.error = "测验信息无效。";
+                return res;
+            }
+
+            var fillMeta = new List<ExamQuestion>();
+            var essayMeta = new List<ExamQuestion>();
+            var promptSb = new StringBuilder();
+            promptSb.AppendLine("考试名称：" + (string.IsNullOrWhiteSpace(exam.title) ? "英语测验" : exam.title.Trim()));
+            promptSb.AppendLine("请从学生答题卡扫描图片中批改全部填空/简答题和作文题，并尝试识别顶部手写班级与姓名。");
+            promptSb.AppendLine();
+
+            for (int si = 0; si < exam.sections.Count; si++)
+            {
+                var sec = exam.sections[si];
+                if (sec == null || sec.questions == null) continue;
+                for (int qi = 0; qi < sec.questions.Count; qi++)
+                {
+                    var q = sec.questions[qi];
+                    if (q == null) continue;
+                    int phase = ExamStructureValidator.GetPhase(q.type);
+                    if (phase == 2)
+                    {
+                        fillMeta.Add(q);
+                    }
+                    else if (phase == 3)
+                    {
+                        essayMeta.Add(q);
+                    }
+                }
+            }
+
+            if (fillMeta.Count == 0 && essayMeta.Count == 0)
+            {
+                res.ok = true;
+                return res;
+            }
+
+            if ((subjectiveJpeg == null || subjectiveJpeg.Length == 0) && (headerJpeg == null || headerJpeg.Length == 0))
+            {
+                res.error = "未能裁剪出主观题（填空/作文）手写区域，请确保完整拍到答题卡下半部分。";
+                return res;
+            }
+
+            if (fillMeta.Count > 0)
+            {
+                promptSb.AppendLine("【填空/简答题标准答案与分值】");
+                for (int i = 0; i < fillMeta.Count; i++)
+                {
+                    var fq = fillMeta[i];
+                    promptSb.Append("- 题号 ").Append(fq.no).Append(" (满分 ").Append(fq.score).Append(" 分): 标准答案 = \"").Append(fq.answer ?? "").AppendLine("\"");
+                }
+                promptSb.AppendLine();
+            }
+
+            if (essayMeta.Count > 0)
+            {
+                promptSb.AppendLine("【作文/书面表达】");
+                for (int i = 0; i < essayMeta.Count; i++)
+                {
+                    var eq = essayMeta[i];
+                    string topic = string.IsNullOrWhiteSpace(eq.essay_topic) ? (eq.prompt_hint ?? "书面表达") : eq.essay_topic.Trim();
+                    promptSb.Append("- 题号 ").Append(eq.no).Append(" (满分 ").Append(eq.score).Append(" 分): 题目 = \"").Append(topic).AppendLine("\"");
+                }
+            }
+
+            string systemPrompt =
+                "你是一名严谨、细致的小学六年级英语阅卷老师。请查看学生答题卡照片（第1张可能为页眉姓名班级区，第2张为填空/作文手写区），严格输出合法 JSON 对象，不要输出任何 markdown 或多余说明。\n" +
+                "输出格式：\n" +
+                "{\"detected_class\":\"六(1)班\",\"detected_name\":\"姓名\",\"fill_items\":[{\"no\":\"43\",\"student_answer\":\"lived\",\"is_correct\":true,\"earned_score\":2,\"error_detail\":\"\"}],\"essay_items\":[{\"no\":\"56\",\"estimated_score\":8.5,\"comment\":\"中文评语\"}]}\n" +
+                "判分规则：\n" +
+                "1. fill_items 必须覆盖全部填空/简答题题号。严格对照标准答案与学生手写逐字核对（拼写、单复数、时态、大小写、撇号）。\n" +
+                "2. 全对则 is_correct=true，earned_score=该题满分，error_detail=\"\"；有错误或漏写/空白则 is_correct=false，给出合理得分（如 0 分或酌情半分），并在 error_detail 中明确写出具体错在哪里（例如：\"拼写错误：写成 livd，少了字母 e\"、\"时态错误：应用过去式 lived，学生写了原形 live\"、\"未作答\"）。\n" +
+                "3. essay_items 必须覆盖全部作文题。按小学六年级英语水平从内容完整性、语法与时态、词汇拼写、句式流畅度、书写规范五个维度给出合理预估分数 estimated_score（0 到满分之间，允许 0.5 分步进），并给出 40–100 字温和具体的中文评语 comment（肯定亮点 + 指出主要错误/改进建议）。若作文空白则 estimated_score=0。\n" +
+                "4. 若页眉看不清姓名或班级，对应字段留空字符串 \"\"，不要编造。";
+
+            var contentArr = new List<object>();
+            contentArr.Add(new Dictionary<string, object> { { "type", "text" }, { "text", promptSb.ToString() } });
+            if (headerJpeg != null && headerJpeg.Length > 0)
+            {
+                contentArr.Add(new Dictionary<string, object>
+                {
+                    { "type", "image_url" },
+                    { "image_url", new Dictionary<string, object> { { "url", "data:image/jpeg;base64," + Convert.ToBase64String(headerJpeg) } } }
+                });
+            }
+            if (subjectiveJpeg != null && subjectiveJpeg.Length > 0)
+            {
+                contentArr.Add(new Dictionary<string, object>
+                {
+                    { "type", "image_url" },
+                    { "image_url", new Dictionary<string, object> { { "url", "data:image/jpeg;base64," + Convert.ToBase64String(subjectiveJpeg) } } }
+                });
+            }
+
+            string model = string.IsNullOrWhiteSpace(settings.model) ? "deepseek-flash" : settings.model.Trim();
+            var payload = new Dictionary<string, object>();
+            payload["model"] = model;
+            payload["temperature"] = 0.0;
+            payload["response_format"] = new Dictionary<string, object> { { "type", "json_object" } };
+            payload["messages"] = new object[]
+            {
+                new Dictionary<string, object> { { "role", "system" }, { "content", systemPrompt } },
+                new Dictionary<string, object> { { "role", "user" }, { "content", contentArr } }
+            };
+
+            string err;
+            string rawContent = SendChatRequest(settings, payload, 150000, out err);
+            if (err != null)
+            {
+                res.error = err;
+                return res;
+            }
+
+            try
+            {
+                string jsonText = StripCodeFence(rawContent);
+                var parsed = Json.Deserialize<Dictionary<string, object>>(jsonText);
+                if (parsed == null)
+                {
+                    res.error = "AI 返回结果不是合法 JSON。";
+                    return res;
+                }
+
+                res.detected_class = GetString(parsed, "detected_class", "");
+                res.detected_name = GetString(parsed, "detected_name", "");
+
+                var rawFills = parsed.ContainsKey("fill_items") ? parsed["fill_items"] as System.Collections.ArrayList : null;
+                if (rawFills != null)
+                {
+                    foreach (object o in rawFills)
+                    {
+                        var d = o as Dictionary<string, object>;
+                        if (d == null) continue;
+                        var item = new FillAiGrade
+                        {
+                            no = GetString(d, "no", ""),
+                            student_answer = GetString(d, "student_answer", ""),
+                            is_correct = GetBool(d, "is_correct", false),
+                            earned_score = GetDouble(d, "earned_score", 0),
+                            error_detail = GetString(d, "error_detail", "")
+                        };
+                        if (item.no.Length > 0) res.fill_items.Add(item);
+                    }
+                }
+
+                var rawEssays = parsed.ContainsKey("essay_items") ? parsed["essay_items"] as System.Collections.ArrayList : null;
+                if (rawEssays != null)
+                {
+                    foreach (object o in rawEssays)
+                    {
+                        var d = o as Dictionary<string, object>;
+                        if (d == null) continue;
+                        var item = new EssayAiGrade
+                        {
+                            no = GetString(d, "no", ""),
+                            estimated_score = GetDouble(d, "estimated_score", 0),
+                            comment = GetString(d, "comment", "")
+                        };
+                        if (item.no.Length > 0) res.essay_items.Add(item);
+                    }
+                }
+
+                res.ok = true;
+                return res;
+            }
+            catch (Exception ex)
+            {
+                res.error = "解析主观题批改结果失败：" + ex.Message;
+                return res;
+            }
+        }
+
+        private static bool GetBool(Dictionary<string, object> dict, string key, bool fallback)
+        {
+            if (dict == null || !dict.ContainsKey(key) || dict[key] == null) return fallback;
+            bool b;
+            if (bool.TryParse(Convert.ToString(dict[key]), out b)) return b;
+            return fallback;
+        }
+    }
+
+    public class FillAiGrade
+    {
+        public string no { get; set; }
+        public string student_answer { get; set; }
+        public bool is_correct { get; set; }
+        public double earned_score { get; set; }
+        public string error_detail { get; set; }
+
+        public FillAiGrade()
+        {
+            no = "";
+            student_answer = "";
+            error_detail = "";
+        }
+    }
+
+    public class EssayAiGrade
+    {
+        public string no { get; set; }
+        public double estimated_score { get; set; }
+        public string comment { get; set; }
+
+        public EssayAiGrade()
+        {
+            no = "";
+            comment = "";
+        }
+    }
+
+    public class SubjectiveGradeResponse
+    {
+        public bool ok { get; set; }
+        public string error { get; set; }
+        public string detected_class { get; set; }
+        public string detected_name { get; set; }
+        public List<FillAiGrade> fill_items { get; set; }
+        public List<EssayAiGrade> essay_items { get; set; }
+
+        public SubjectiveGradeResponse()
+        {
+            error = "";
+            detected_class = "";
+            detected_name = "";
+            fill_items = new List<FillAiGrade>();
+            essay_items = new List<EssayAiGrade>();
+        }
     }
 }

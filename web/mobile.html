@@ -1,0 +1,1357 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>英批宝 - 手机扫描批改</title>
+  <link rel="icon" href="/favicon.ico" />
+  <link rel="apple-touch-icon" href="/icon.png" />
+  <style>
+    :root {
+      --blue: #1D8FE1;
+      --blue-dark: #1474BA;
+      --teal: #1E7B6D;
+      --teal-soft: #E3F3F0;
+      --amber: #D98A1A;
+      --amber-soft: #FFF3D8;
+      --coral: #D9534F;
+      --coral-soft: #FCEAEA;
+      --bg: #F6F1E5;
+      --card: #FFFFFF;
+      --ink: #1F2421;
+      --muted: #6C706B;
+      --border: #E5DCC9;
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+      --safe-top: env(safe-area-inset-top, 0px);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; height: 100%; width: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg); color: var(--ink);
+      overflow: hidden;
+    }
+    .app-shell {
+      display: flex; flex-direction: column; height: 100%; width: 100%;
+      padding-bottom: calc(60px + var(--safe-bottom));
+    }
+    .view-pane {
+      display: none; flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+      flex-direction: column;
+    }
+    .view-pane.active { display: flex; }
+
+    /* Pair Screen */
+    .pair-screen {
+      position: fixed; inset: 0; z-index: 200; background: var(--bg);
+      display: flex; align-items: center; justify-content: center; padding: 24px;
+    }
+    .pair-card {
+      width: 100%; max-width: 360px; background: var(--card); border: 1px solid var(--border);
+      border-radius: 20px; padding: 26px 22px; box-shadow: 0 12px 36px rgba(31,36,33,0.1);
+      text-align: center;
+    }
+    .pair-card img { width: 58px; height: 58px; border-radius: 14px; margin-bottom: 10px; }
+    .pair-card h1 { margin: 0 0 6px; font-size: 20px; }
+    .pair-card p { margin: 0 0 18px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+    .pin-input {
+      width: 100%; padding: 14px; font-size: 26px; font-weight: 700; letter-spacing: 8px;
+      text-align: center; border: 1.5px solid var(--border); border-radius: 12px;
+      background: #FAF6EC; color: var(--ink); margin-bottom: 14px; outline: none;
+    }
+    .pin-input:focus { border-color: var(--teal); background: #fff; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 11px 16px; border-radius: 12px; font-size: 15px; font-weight: 700;
+      border: 1px solid transparent; cursor: pointer; font-family: inherit;
+    }
+    .btn-block { width: 100%; }
+    .btn-primary { background: var(--teal); color: #fff; }
+    .btn-blue { background: var(--blue); color: #fff; }
+    .btn-outline { background: #fff; color: var(--ink); border-color: var(--border); }
+    .btn-danger { background: var(--coral-soft); color: var(--coral); }
+    .btn-sm { padding: 7px 12px; font-size: 13px; border-radius: 9px; }
+
+    /* Bottom Navigation */
+    .bottom-nav {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 90;
+      height: calc(60px + var(--safe-bottom));
+      padding-bottom: var(--safe-bottom);
+      background: rgba(255,255,255,0.96);
+      border-top: 1px solid var(--border);
+      display: grid; grid-template-columns: 1fr 1fr;
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    }
+    .bnav-btn {
+      border: none; background: transparent; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 3px;
+      color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .bnav-btn.active { color: var(--blue); }
+    .bnav-icon { font-size: 20px; line-height: 1; }
+
+    /* Top bar for non-camera pages */
+    .top-bar {
+      padding: calc(12px + var(--safe-top)) 16px 12px;
+      background: var(--blue); color: #fff;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      flex-shrink: 0;
+    }
+    .top-bar h2 { margin: 0; font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .top-icon-btn {
+      border: none; background: rgba(255,255,255,0.18); color: #fff;
+      width: 34px; height: 34px; border-radius: 50%; font-size: 18px;
+      display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
+    }
+    .mode-pill {
+      display: inline-flex; background: rgba(0,0,0,0.2); border-radius: 999px; padding: 3px; gap: 2px; flex-shrink: 0;
+    }
+    .mode-pill button {
+      border: none; background: transparent; color: rgba(255,255,255,0.85);
+      padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .mode-pill button.active { background: #fff; color: var(--blue); }
+
+    /* Content cards */
+    .scroll-pad { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      padding: 15px; box-shadow: 0 2px 10px rgba(64,52,34,0.05);
+    }
+    .field-label { display: block; font-size: 12.5px; font-weight: 700; color: var(--muted); margin-bottom: 6px; }
+    .select-box, .text-input, .textarea-box {
+      width: 100%; padding: 11px 12px; border: 1.5px solid var(--border); border-radius: 11px;
+      background: #FFFEFC; color: var(--ink); font-size: 15px; font-family: inherit; outline: none;
+    }
+    .select-box:focus, .text-input:focus, .textarea-box:focus { border-color: var(--teal); }
+    .textarea-box { min-height: 78px; resize: vertical; }
+
+    /* Camera Fullscreen Viewfinder */
+    .scanner-stage {
+      position: relative; flex: 1; background: #000; overflow: hidden; display: flex; flex-direction: column;
+    }
+    #cam-video {
+      position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+    }
+    .cam-hud-top {
+      position: relative; z-index: 5;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 12px; gap: 8px;
+    }
+    .progress-chip {
+      background: rgba(173, 216, 255, 0.88); color: #0E2338;
+      padding: 6px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 700;
+      backdrop-filter: blur(4px);
+    }
+    .cam-switch-btn {
+      background: rgba(0,0,0,0.68); color: #fff; border: 1px solid rgba(255,255,255,0.28);
+      padding: 6px 11px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .ai-mini-chip {
+      position: relative; z-index: 5; align-self: flex-start; margin: -4px 12px 0;
+      background: rgba(0,0,0,0.62); color: #fff; padding: 4px 10px; border-radius: 999px;
+      font-size: 11.5px; font-weight: 600;
+    }
+    .guide-wrap {
+      position: relative; z-index: 4; flex: 1; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; padding: 12px;
+      pointer-events: none;
+    }
+    .guide-box {
+      width: 92%; max-width: 480px; aspect-ratio: 182 / 92;
+      border: 3.5px solid #FFE227;
+      border-radius: 4px;
+      box-shadow: 0 0 0 9999px rgba(0,0,0,0.26);
+      transition: border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .guide-box.locked {
+      border-color: #2EE59D;
+    }
+    .guide-tip {
+      margin-top: 12px; padding: 5px 14px; border-radius: 999px;
+      background: rgba(0,0,0,0.65); color: #fff; font-size: 12.5px; font-weight: 600;
+      text-align: center;
+    }
+    .cam-hud-bottom {
+      position: relative; z-index: 5;
+      padding: 12px 14px 14px;
+      background: linear-gradient(transparent, rgba(0,0,0,0.78));
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .cam-action-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .shutter-btn {
+      width: 62px; height: 62px; border-radius: 50%; border: 4px solid #fff;
+      background: rgba(29, 143, 225, 0.9); color: #fff; font-size: 12px; font-weight: 700;
+      cursor: pointer; flex-shrink: 0; box-shadow: 0 4px 16px rgba(0,0,0,0.35);
+    }
+    .shutter-btn:active { transform: scale(0.94); }
+    .finish-scan-btn {
+      flex: 1; padding: 12px 12px; border-radius: 12px; border: none;
+      background: #FF9F1C; color: #1F2421; font-size: 14px; font-weight: 800;
+      cursor: pointer; text-align: center;
+    }
+    .fallback-file-btn {
+      padding: 10px 11px; border-radius: 11px; border: 1px solid rgba(255,255,255,0.4);
+      background: rgba(255,255,255,0.16); color: #fff; font-size: 12px; font-weight: 600;
+      cursor: pointer; flex-shrink: 0;
+    }
+
+    /* Toast / Instant Objective Score Card */
+    .score-toast {
+      position: fixed; left: 12px; right: 12px; top: calc(64px + var(--safe-top)); z-index: 140;
+      background: #fff; border: 2px solid var(--teal); border-radius: 16px;
+      padding: 14px 16px; box-shadow: 0 12px 32px rgba(0,0,0,0.28);
+      display: none;
+    }
+    .score-toast.show { display: block; animation: popIn 0.2s ease; }
+    @keyframes popIn { from { transform: translateY(-10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+    .score-toast-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .score-big { font-size: 24px; font-weight: 800; color: var(--teal); }
+    .score-wrong-list { margin-top: 6px; font-size: 12.5px; color: var(--coral); line-height: 1.45; }
+
+    /* Modal / Confirm Drawer */
+    .modal-mask {
+      position: fixed; inset: 0; z-index: 160; background: rgba(0,0,0,0.58);
+      display: none; align-items: flex-end; justify-content: center;
+    }
+    .modal-mask.show { display: flex; }
+    .modal-sheet {
+      width: 100%; max-width: 520px; max-height: 90vh; background: var(--card);
+      border-radius: 20px 20px 0 0; display: flex; flex-direction: column; overflow: hidden;
+      padding-bottom: var(--safe-bottom);
+    }
+    .modal-sheet-head {
+      padding: 14px 16px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .modal-sheet-head h3 { margin: 0; font-size: 16.5px; }
+    .modal-sheet-body { padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+    .modal-sheet-foot { padding: 12px 16px; border-top: 1px solid var(--border); display: flex; gap: 10px; }
+
+    .confirm-block {
+      border: 1px solid var(--border); border-radius: 12px; padding: 12px; background: #FAF6EC;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .crop-preview {
+      width: 100%; border-radius: 8px; border: 1px solid var(--border); background: #fff; display: block;
+    }
+    .opt-pick-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .opt-pick-btn {
+      flex: 1; min-width: 48px; padding: 10px 8px; border-radius: 10px;
+      border: 1.5px solid var(--border); background: #fff; font-size: 16px; font-weight: 800;
+      color: var(--ink); cursor: pointer;
+    }
+    .opt-pick-btn.active { background: var(--teal); border-color: var(--teal); color: #fff; }
+    .cand-chip {
+      padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); background: #fff;
+      font-size: 12.5px; font-weight: 600; cursor: pointer;
+    }
+    .cand-chip.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+
+    /* Badges & Summary Cards */
+    .badge {
+      display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px;
+      font-size: 11.5px; font-weight: 700; white-space: nowrap;
+    }
+    .badge-teal { background: var(--teal-soft); color: var(--teal); }
+    .badge-amber { background: var(--amber-soft); color: #9A5F08; }
+    .badge-coral { background: var(--coral-soft); color: var(--coral); }
+    .badge-neutral { background: #EFE9DB; color: var(--muted); }
+
+    .result-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      padding: 14px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .result-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .seq-tag {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 28px; height: 24px; padding: 0 7px; border-radius: 8px;
+      background: var(--blue); color: #fff; font-size: 12px; font-weight: 800;
+    }
+    .score-strip {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+    }
+    .score-cell {
+      background: #FAF6EC; border: 1px solid var(--border); border-radius: 9px;
+      padding: 6px; text-align: center;
+    }
+    .score-cell span { display: block; font-size: 10.5px; color: var(--muted); }
+    .score-cell strong { font-size: 15px; color: var(--ink); font-variant-numeric: tabular-nums; }
+    .fill-wrong-row {
+      padding: 7px 9px; border-radius: 9px; background: var(--coral-soft);
+      border-left: 3px solid var(--coral); font-size: 12.5px; line-height: 1.45;
+    }
+    .fill-ok-row {
+      padding: 5px 9px; border-radius: 8px; background: var(--teal-soft);
+      font-size: 12px; color: #165D52;
+    }
+    .essay-box {
+      padding: 9px 11px; border-radius: 10px; background: #FFF8E6; border: 1px solid #F0DDA8;
+      font-size: 13px; line-height: 1.5;
+    }
+
+    /* Grade Edit Table / Rows */
+    .grade-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 12px 14px; cursor: pointer;
+    }
+    .grade-row:active { background: #FAF6EC; }
+    .edit-q-row {
+      display: flex; flex-direction: column; gap: 6px;
+      padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: #FAF6EC;
+    }
+    .edit-q-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .quick-score-btns { display: flex; gap: 5px; }
+    .qs-btn {
+      padding: 4px 8px; border-radius: 7px; border: 1px solid var(--border);
+      background: #fff; font-size: 11.5px; font-weight: 700; cursor: pointer;
+    }
+    .stats-bar {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    }
+    .stat-tile {
+      background: var(--card); border: 1px solid var(--border); border-radius: 11px;
+      padding: 8px; text-align: center;
+    }
+    .stat-tile small { display: block; font-size: 11px; color: var(--muted); }
+    .stat-tile b { font-size: 16px; color: var(--ink); font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <!-- 配对锁屏 -->
+  <div class="pair-screen" id="pair-screen" style="display:none;">
+    <div class="pair-card">
+      <img src="/icon.png" alt="英批宝" />
+      <h1>英批宝 · 扫描批改端</h1>
+      <p>请输入电脑端显示的 6 位配对码，<br/>或直接扫描电脑端二维码一键进入。</p>
+      <input type="tel" maxlength="6" class="pin-input" id="pair-pin-inp" placeholder="000000" inputmode="numeric" />
+      <button type="button" class="btn btn-primary btn-block" id="btn-pair-submit">立即配对进入</button>
+      <div id="pair-msg" style="margin-top:10px; font-size:13px; color:var(--coral);"></div>
+    </div>
+  </div>
+
+  <!-- 主应用 -->
+  <div class="app-shell" id="app-shell" style="display:none;">
+    <!-- TAB 1: 批改 -->
+    <section class="view-pane active" id="tab-grade">
+      <!-- 1A. 选择测验与班级 -->
+      <div id="grade-setup" style="display:flex; flex-direction:column; flex:1; min-height:0;">
+        <div class="top-bar">
+          <h2>扫描批改</h2>
+          <span class="badge" style="background:rgba(255,255,255,0.2); color:#fff;">7666 局域网</span>
+        </div>
+        <div class="scroll-pad">
+          <div class="card">
+            <label class="field-label" for="sel-exam">选择测验</label>
+            <select class="select-box" id="sel-exam" style="margin-bottom:14px;"></select>
+
+            <label class="field-label" for="sel-class">选择班级</label>
+            <select class="select-box" id="sel-class" style="margin-bottom:16px;"></select>
+
+            <div id="setup-exam-info" style="font-size:12.5px; color:var(--muted); margin-bottom:14px; line-height:1.5;"></div>
+
+            <button type="button" class="btn btn-blue btn-block" id="btn-enter-camera" style="padding:13px;">开始无感连扫批改</button>
+          </div>
+
+          <div class="card" style="display:flex; flex-direction:column; gap:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong style="font-size:14.5px;">已扫进度与后台 4 路批改</strong>
+              <span class="badge badge-teal" id="setup-progress-badge">0 / 0</span>
+            </div>
+            <div style="font-size:12.5px; color:var(--muted);" id="setup-ai-summary">尚未开始扫描</div>
+            <button type="button" class="btn btn-primary btn-block" id="btn-open-results-from-setup">查看填空与作文成绩（按扫描顺序）</button>
+          </div>
+
+          <div class="card" id="no-api-warn" style="display:none; background:var(--coral-soft); border-color:#F0B5B3; font-size:13px; color:var(--coral);">
+            尚未在电脑端「设置」页面配置 DeepSeek API Key，选择题仍可正常识别，但填空题/作文题 AI 批改需要 API Key。
+          </div>
+        </div>
+      </div>
+
+      <!-- 1B. 全屏取景框扫描器 -->
+      <div id="grade-camera" style="display:none; flex-direction:column; flex:1; min-height:0;">
+        <div class="top-bar">
+          <button type="button" class="top-icon-btn" id="btn-cam-back" aria-label="返回">&lt;</button>
+          <h2 id="cam-title">扫描批改</h2>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <button type="button" class="top-icon-btn" id="btn-cam-help" aria-label="帮助">?</button>
+            <div class="mode-pill">
+              <button type="button" class="active" id="mode-auto-btn">连扫</button>
+              <button type="button" id="mode-manual-btn">手动</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="scanner-stage">
+          <video id="cam-video" playsinline autoplay muted></video>
+          <canvas id="cam-canvas" style="display:none;"></canvas>
+
+          <div class="cam-hud-top">
+            <div class="progress-chip" id="cam-progress-chip">扫描进度: 0 / 0</div>
+            <button type="button" class="cam-switch-btn" id="btn-switch-cam">切换摄像头</button>
+          </div>
+          <div class="ai-mini-chip" id="cam-ai-chip">4路并发批改: 完成 0 / 处理中 0</div>
+
+          <div class="guide-wrap">
+            <div class="guide-box" id="guide-box"></div>
+            <div class="guide-tip" id="guide-tip">将黑色答题卡外框对准黄色取景框</div>
+          </div>
+
+          <div class="cam-hud-bottom">
+            <div class="cam-action-row">
+              <button type="button" class="fallback-file-btn" id="btn-cam-upload">相册/拍照</button>
+              <input type="file" id="cam-file-input" accept="image/*" capture="environment" style="display:none;" />
+              <button type="button" class="shutter-btn" id="btn-shutter">拍一张</button>
+              <button type="button" class="finish-scan-btn" id="btn-finish-scan">查看填空/作文</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 1C. 全部扫描完 · 填空题与作文题成绩（严格按扫描顺序） -->
+      <div id="grade-results" style="display:none; flex-direction:column; flex:1; min-height:0;">
+        <div class="top-bar">
+          <button type="button" class="top-icon-btn" id="btn-res-back" aria-label="返回">&lt;</button>
+          <h2 id="res-title">填空与作文成绩</h2>
+          <button type="button" class="top-icon-btn" id="btn-res-refresh" aria-label="刷新">↻</button>
+        </div>
+        <div class="scroll-pad">
+          <div class="card" style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <div style="font-size:13px;" id="res-queue-text">4 路并发批改中...</div>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-retry-all-ai" style="display:none;">重试失败项</button>
+          </div>
+          <div style="font-size:12px; color:var(--muted); padding:0 4px;">严格按扫描完成的先后顺序排列：</div>
+          <div id="res-list" style="display:flex; flex-direction:column; gap:12px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: 改成绩 -->
+    <section class="view-pane" id="tab-edit">
+      <div class="top-bar">
+        <h2>改成绩</h2>
+        <button type="button" class="top-icon-btn" id="btn-edit-refresh" aria-label="刷新">↻</button>
+      </div>
+      <div class="scroll-pad">
+        <div class="card" style="display:flex; flex-direction:column; gap:10px;">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <select class="select-box" id="edit-sel-exam" style="padding:8px 10px; font-size:13.5px;"></select>
+            <select class="select-box" id="edit-sel-class" style="padding:8px 10px; font-size:13.5px;"></select>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <input type="text" class="text-input" id="edit-search" placeholder="搜索学号或姓名..." style="padding:8px 10px; font-size:13.5px;" />
+            <select class="select-box" id="edit-sort" style="width:118px; padding:8px 6px; font-size:13px;">
+              <option value="seq">扫描顺序</option>
+              <option value="no">按学号</option>
+              <option value="score">按总分</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="stats-bar" id="edit-stats-bar">
+          <div class="stat-tile"><small>人数</small><b>0</b></div>
+          <div class="stat-tile"><small>均分</small><b>0</b></div>
+          <div class="stat-tile"><small>最高</small><b>0</b></div>
+          <div class="stat-tile"><small>最低</small><b>0</b></div>
+        </div>
+
+        <div id="edit-list" style="display:flex; flex-direction:column; gap:9px;"></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 底部固定双 Tab -->
+  <nav class="bottom-nav" id="bottom-nav" style="display:none;">
+    <button type="button" class="bnav-btn active" id="bnav-grade">
+      <span class="bnav-icon">📷</span>
+      <span>批改</span>
+    </button>
+    <button type="button" class="bnav-btn" id="bnav-edit">
+      <span class="bnav-icon">✏️</span>
+      <span>改成绩</span>
+    </button>
+  </nav>
+
+  <!-- 即时弹出选择题分数卡片 -->
+  <div class="score-toast" id="score-toast">
+    <div class="score-toast-head">
+      <div>
+        <strong id="toast-student" style="font-size:15.5px;">001 张三</strong>
+        <div style="font-size:12px; color:var(--muted);" id="toast-meta">已加入 4 路并发批改</div>
+      </div>
+      <div class="score-big" id="toast-score">38/40</div>
+    </div>
+    <div class="score-wrong-list" id="toast-wrongs"></div>
+  </div>
+
+  <!-- 不确定询问弹窗（学号 / 选择题） -->
+  <div class="modal-mask" id="confirm-modal">
+    <div class="modal-sheet">
+      <div class="modal-sheet-head">
+        <h3>请人工核对（防误判）</h3>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-confirm-skip">跳过重扫</button>
+      </div>
+      <div class="modal-sheet-body" id="confirm-body"></div>
+      <div class="modal-sheet-foot">
+        <button type="button" class="btn btn-primary btn-block" id="btn-confirm-submit">确认并计分 · 加入 4 路批改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 修改成绩详情抽屉 -->
+  <div class="modal-mask" id="edit-drawer">
+    <div class="modal-sheet">
+      <div class="modal-sheet-head">
+        <h3 id="drawer-title">修改成绩</h3>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-drawer-close">关闭</button>
+      </div>
+      <div class="modal-sheet-body" id="drawer-body"></div>
+      <div class="modal-sheet-foot">
+        <button type="button" class="btn btn-danger btn-sm" id="btn-drawer-delete">删除</button>
+        <button type="button" class="btn btn-primary" style="flex:1;" id="btn-drawer-save">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 帮助说明弹窗 -->
+  <div class="modal-mask" id="help-modal">
+    <div class="modal-sheet">
+      <div class="modal-sheet-head">
+        <h3>扫描批改使用说明</h3>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-help-close">知道了</button>
+      </div>
+      <div class="modal-sheet-body" style="font-size:13.5px; line-height:1.6;">
+        <div>1. <strong>无感连扫：</strong>将黑色答题卡外框完整对准黄色取景框，保持稳定约半秒，边框变绿即自动抓拍识别，直接弹出选择题分数。</div>
+        <div>2. <strong>防误判询问：</strong>只要有任意一道选择题涂得太浅/疑似多选/漏涂，或者学号涂得不确定、花名册找不到，会立即弹出高清局部裁图请你点选确认。</div>
+        <div>3. <strong>4 路并发后台批改：</strong>确认一张后，填空题和作文题会立即交给 DeepSeek 以 4 路并发在后台批改。全部扫完后点击「查看填空/作文」即可按扫描顺序看结果。</div>
+        <div>4. <strong>改成绩：</strong>底部切换到「改成绩」，可查看原卷图片并修改任意学生的分数、错因与评语。</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var exams = [];
+      var classes = [];
+      var currentExamId = "";
+      var currentClassId = "";
+      var autoMode = true;
+      var facingMode = "environment";
+      var mediaStream = null;
+      var scanLoopTimer = null;
+      var scanBusy = false;
+      var pausedForModal = false;
+      var lastFingerprint = "";
+      var cooldownUntil = 0;
+      var recordsCache = [];
+      var statsTimer = null;
+      var toastTimer = null;
+      var pendingData = null;
+      var confirmOverrides = {};
+      var editingRec = null;
+
+      function esc(s) {
+        return String(s == null ? "" : s)
+          .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+      }
+
+      function findExam(id) {
+        for (var i = 0; i < exams.length; i++) if (exams[i].id === id) return exams[i];
+        return null;
+      }
+
+      function findClass(id) {
+        for (var i = 0; i < classes.length; i++) if (classes[i].id === id) return classes[i];
+        return null;
+      }
+
+      function getCurrentClassSize() {
+        var c = findClass(currentClassId);
+        return (c && c.students) ? c.students.length : 0;
+      }
+
+      function bootstrap() {
+        fetch("/api/scan/bootstrap", { credentials: "same-origin" })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (!d || !d.authenticated) {
+              document.getElementById("pair-screen").style.display = "flex";
+              document.getElementById("app-shell").style.display = "none";
+              document.getElementById("bottom-nav").style.display = "none";
+              return;
+            }
+            document.getElementById("pair-screen").style.display = "none";
+            document.getElementById("app-shell").style.display = "flex";
+            document.getElementById("bottom-nav").style.display = "grid";
+
+            exams = d.exams || [];
+            classes = d.classes || [];
+            document.getElementById("no-api-warn").style.display = d.has_api_key ? "none" : "block";
+
+            fillSelectors();
+            refreshProgress();
+            startStatsPolling();
+          })
+          .catch(function () {
+            document.getElementById("pair-msg").textContent = "无法连接电脑服务，请确认在同一 Wi-Fi 下。";
+          });
+      }
+
+      function fillSelectors() {
+        var selExam = document.getElementById("sel-exam");
+        var selClass = document.getElementById("sel-class");
+        var eExam = document.getElementById("edit-sel-exam");
+        var eClass = document.getElementById("edit-sel-class");
+
+        var exHtml = exams.length
+          ? exams.map(function (e) { return '<option value="' + esc(e.id) + '">' + esc(e.title) + '</option>'; }).join("")
+          : '<option value="">暂无测验（请先在电脑端新建）</option>';
+        var clHtml = '<option value="">全部/不限班级</option>' +
+          classes.map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.name) + '（' + ((c.students || []).length) + '人）</option>'; }).join("");
+
+        selExam.innerHTML = exHtml;
+        eExam.innerHTML = exHtml;
+        selClass.innerHTML = clHtml;
+        eClass.innerHTML = clHtml;
+
+        if (!currentExamId && exams.length) currentExamId = exams[0].id;
+        if (!currentClassId && classes.length) currentClassId = classes[0].id;
+        selExam.value = currentExamId;
+        eExam.value = currentExamId;
+        selClass.value = currentClassId;
+        eClass.value = currentClassId;
+        updateSetupExamInfo();
+      }
+
+      function updateSetupExamInfo() {
+        var ex = findExam(currentExamId);
+        var el = document.getElementById("setup-exam-info");
+        if (!ex) { el.textContent = "请先在电脑端「测验」页面创建试卷并录入答案。"; return; }
+        el.innerHTML = "选择/判断：<strong>" + ex.obj_count + " 题（" + ex.obj_max + " 分）</strong> · " +
+          "填空/简答：<strong>" + ex.fill_count + " 题（" + ex.fill_max + " 分）</strong> · " +
+          "作文：<strong>" + ex.essay_count + " 题（" + ex.essay_max + " 分）</strong>";
+      }
+
+      document.getElementById("btn-pair-submit").addEventListener("click", function () {
+        var pin = document.getElementById("pair-pin-inp").value.trim();
+        document.getElementById("pair-msg").textContent = "";
+        fetch("/api/scan/pair", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pin: pin })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (d && d.ok) bootstrap();
+            else document.getElementById("pair-msg").textContent = (d && d.error) || "配对失败";
+          });
+      });
+
+      document.getElementById("sel-exam").addEventListener("change", function () {
+        currentExamId = this.value;
+        document.getElementById("edit-sel-exam").value = currentExamId;
+        updateSetupExamInfo();
+        refreshProgress();
+      });
+      document.getElementById("sel-class").addEventListener("change", function () {
+        currentClassId = this.value;
+        document.getElementById("edit-sel-class").value = currentClassId;
+        refreshProgress();
+      });
+      document.getElementById("edit-sel-exam").addEventListener("change", function () {
+        currentExamId = this.value;
+        document.getElementById("sel-exam").value = currentExamId;
+        refreshProgress();
+      });
+      document.getElementById("edit-sel-class").addEventListener("change", function () {
+        currentClassId = this.value;
+        document.getElementById("sel-class").value = currentClassId;
+        refreshProgress();
+      });
+      document.getElementById("edit-search").addEventListener("input", renderEditList);
+      document.getElementById("edit-sort").addEventListener("change", renderEditList);
+
+      // Bottom Tab switching
+      function switchTab(tab) {
+        document.getElementById("bnav-grade").classList.toggle("active", tab === "grade");
+        document.getElementById("bnav-edit").classList.toggle("active", tab === "edit");
+        document.getElementById("tab-grade").classList.toggle("active", tab === "grade");
+        document.getElementById("tab-edit").classList.toggle("active", tab === "edit");
+        if (tab === "edit") {
+          stopCamera();
+          refreshProgress();
+        }
+      }
+      document.getElementById("bnav-grade").addEventListener("click", function () { switchTab("grade"); });
+      document.getElementById("bnav-edit").addEventListener("click", function () { switchTab("edit"); });
+
+      function showGradeSub(sub) {
+        document.getElementById("grade-setup").style.display = sub === "setup" ? "flex" : "none";
+        document.getElementById("grade-camera").style.display = sub === "camera" ? "flex" : "none";
+        document.getElementById("grade-results").style.display = sub === "results" ? "flex" : "none";
+        if (sub !== "camera") stopCamera();
+      }
+
+      document.getElementById("btn-enter-camera").addEventListener("click", function () {
+        if (!currentExamId) { alert("请先选择测验"); return; }
+        var ex = findExam(currentExamId);
+        document.getElementById("cam-title").textContent = ex ? ex.title : "扫描批改";
+        showGradeSub("camera");
+        startCamera();
+        refreshProgress();
+      });
+      document.getElementById("btn-cam-back").addEventListener("click", function () { showGradeSub("setup"); refreshProgress(); });
+      document.getElementById("btn-res-back").addEventListener("click", function () { showGradeSub("setup"); refreshProgress(); });
+      document.getElementById("btn-open-results-from-setup").addEventListener("click", openResultsView);
+      document.getElementById("btn-finish-scan").addEventListener("click", openResultsView);
+      document.getElementById("btn-res-refresh").addEventListener("click", refreshProgress);
+      document.getElementById("btn-edit-refresh").addEventListener("click", refreshProgress);
+
+      document.getElementById("btn-cam-help").addEventListener("click", function () { document.getElementById("help-modal").classList.add("show"); });
+      document.getElementById("btn-help-close").addEventListener("click", function () { document.getElementById("help-modal").classList.remove("show"); });
+
+      function openResultsView() {
+        var ex = findExam(currentExamId);
+        document.getElementById("res-title").textContent = (ex ? ex.title : "测验") + " · 填空/作文";
+        showGradeSub("results");
+        refreshProgress();
+      }
+
+      // Auto/Manual Mode
+      document.getElementById("mode-auto-btn").addEventListener("click", function () {
+        autoMode = true;
+        this.classList.add("active");
+        document.getElementById("mode-manual-btn").classList.remove("active");
+        document.getElementById("guide-tip").textContent = "无感连扫已开启：对准黑色外框自动识别";
+      });
+      document.getElementById("mode-manual-btn").addEventListener("click", function () {
+        autoMode = false;
+        this.classList.add("active");
+        document.getElementById("mode-auto-btn").classList.remove("active");
+        document.getElementById("guide-tip").textContent = "手动模式：对准后点下方「拍一张」";
+      });
+
+      // Camera handling
+      function startCamera() {
+        stopCamera();
+        var tip = document.getElementById("guide-tip");
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          tip.textContent = "当前环境不支持实时摄像头，请点「相册/拍照」上传";
+          return;
+        }
+        navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { ideal: facingMode },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 }
+          }
+        })
+          .then(function (stream) {
+            mediaStream = stream;
+            var video = document.getElementById("cam-video");
+            video.srcObject = stream;
+            video.play();
+            tip.textContent = autoMode ? "将黑色答题卡外框对准黄色取景框" : "手动模式：对准后点「拍一张」";
+            scanLoopTimer = setInterval(function () {
+              if (!autoMode || scanBusy || pausedForModal) return;
+              if (Date.now() < cooldownUntil) return;
+              captureAndSend(false);
+            }, 900);
+          })
+          .catch(function (err) {
+            tip.textContent = "无法开启摄像头（" + (err.name || "权限受限") + "），可点「相册/拍照」";
+          });
+      }
+
+      function stopCamera() {
+        if (scanLoopTimer) { clearInterval(scanLoopTimer); scanLoopTimer = null; }
+        if (mediaStream) {
+          mediaStream.getTracks().forEach(function (t) { t.stop(); });
+          mediaStream = null;
+        }
+      }
+
+      document.getElementById("btn-switch-cam").addEventListener("click", function () {
+        facingMode = facingMode === "environment" ? "user" : "environment";
+        startCamera();
+      });
+
+      document.getElementById("btn-shutter").addEventListener("click", function () {
+        if (!scanBusy) captureAndSend(true);
+      });
+
+      document.getElementById("btn-cam-upload").addEventListener("click", function () {
+        document.getElementById("cam-file-input").click();
+      });
+      document.getElementById("cam-file-input").addEventListener("change", function () {
+        if (this.files && this.files[0]) {
+          uploadBlobForOmr(this.files[0], null, true);
+        }
+        this.value = "";
+      });
+
+      function captureAndSend(isManual) {
+        var video = document.getElementById("cam-video");
+        if (!video || !video.videoWidth || !video.videoHeight) return;
+        var canvas = document.getElementById("cam-canvas");
+        var maxSide = 1600;
+        var vw = video.videoWidth;
+        var vh = video.videoHeight;
+        var scale = Math.min(1, maxSide / Math.max(vw, vh));
+        canvas.width = Math.round(vw * scale);
+        canvas.height = Math.round(vh * scale);
+        var ctx = canvas.getContext("2d");
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+        // Compute normalized guide rectangle relative to video viewport
+        var stageRect = video.getBoundingClientRect();
+        var boxRect = document.getElementById("guide-box").getBoundingClientRect();
+        var guide = null;
+        if (stageRect.width > 0 && stageRect.height > 0) {
+          guide = [
+            Math.max(0, (boxRect.left - stageRect.left) / stageRect.width),
+            Math.max(0, (boxRect.top - stageRect.top) / stageRect.height),
+            Math.min(1, boxRect.width / stageRect.width),
+            Math.min(1, boxRect.height / stageRect.height)
+          ];
+        }
+
+        canvas.toBlob(function (blob) {
+          if (blob) uploadBlobForOmr(blob, guide, isManual);
+        }, "image/jpeg", 0.88);
+      }
+
+      function uploadBlobForOmr(blob, guide, isManual) {
+        scanBusy = true;
+        var tip = document.getElementById("guide-tip");
+        var gBox = document.getElementById("guide-box");
+        if (isManual) tip.textContent = "正在高精度识别答题卡...";
+
+        var fd = new FormData();
+        fd.append("exam_id", currentExamId);
+        fd.append("class_id", currentClassId);
+        if (guide) fd.append("guide_rect", JSON.stringify(guide));
+        fd.append("image", blob, "scan.jpg");
+
+        fetch("/api/scan/omr", { method: "POST", credentials: "same-origin", body: fd })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            scanBusy = false;
+            if (!d || !d.ok) {
+              gBox.classList.remove("locked");
+              if (isManual || (d && d.error && !d.need_realign)) {
+                tip.textContent = (d && d.error) || "未对准答题卡，请重试";
+              } else if (d && d.need_realign) {
+                tip.textContent = d.error;
+              }
+              return;
+            }
+
+            // Anti-duplicate cooldown in continuous scan mode
+            if (!isManual && d.fingerprint && d.fingerprint === lastFingerprint && Date.now() < cooldownUntil + 2500) {
+              return;
+            }
+
+            gBox.classList.add("locked");
+            lastFingerprint = d.fingerprint || "";
+
+            if (d.needs_confirm) {
+              pausedForModal = true;
+              openConfirmModal(d);
+            } else {
+              cooldownUntil = Date.now() + 2400;
+              showScoreToast(d.record);
+              refreshProgress();
+              setTimeout(function () { gBox.classList.remove("locked"); }, 900);
+            }
+          })
+          .catch(function () {
+            scanBusy = false;
+            if (isManual) tip.textContent = "识别请求失败，请检查网络连接";
+          });
+      }
+
+      function showScoreToast(rec) {
+        if (!rec) return;
+        if (navigator.vibrate) try { navigator.vibrate(45); } catch (e) {}
+        document.getElementById("toast-student").textContent = (rec.student_no || "---") + " " + (rec.student_name || "");
+        document.getElementById("toast-score").textContent = rec.objective_score + "/" + rec.objective_max;
+        document.getElementById("toast-meta").textContent = "第 " + rec.scan_seq + " 张 · " + (rec.subjective_status === "none" ? "无主观题" : "已加入 4 路并发批改填空/作文");
+
+        var wrongs = [];
+        var items = rec.objective_items || [];
+        for (var i = 0; i < items.length; i++) {
+          if (!items[i].is_correct) {
+            wrongs.push(items[i].no + "(" + (items[i].selected || "空") + "→" + items[i].standard + ")");
+          }
+        }
+        document.getElementById("toast-wrongs").textContent = wrongs.length
+          ? ("错题：" + wrongs.join("，"))
+          : "选择题全部正确！";
+
+        var toast = document.getElementById("score-toast");
+        toast.classList.add("show");
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { toast.classList.remove("show"); }, 3400);
+      }
+
+      // Uncertain Confirmation Modal
+      function openConfirmModal(data) {
+        pendingData = data;
+        confirmOverrides = {};
+        var body = document.getElementById("confirm-body");
+        var html = "";
+
+        if (data.student_id_uncertain) {
+          html += '<div class="confirm-block">';
+          html += '<div style="font-size:13.5px; font-weight:700; color:var(--coral);">学号不确定：' + esc(data.student_id_reason || "请手动确认 3 位学号") + '</div>';
+          if (data.student_id_crop_data_url) {
+            html += '<img class="crop-preview" src="' + data.student_id_crop_data_url + '" alt="学号裁图" />';
+          }
+          html += '<div style="display:flex; gap:8px; align-items:center;">' +
+            '<input type="tel" maxlength="3" class="text-input" id="cfm-stu-no" placeholder="3位学号" value="' + esc((data.student_no || "").replace(/\?/g, "")) + '" style="width:110px; font-weight:700; letter-spacing:2px;" />' +
+            '<input type="text" class="text-input" id="cfm-stu-name" placeholder="姓名（可选）" value="' + esc(data.student_name || "") + '" style="flex:1;" />' +
+            '</div>';
+          if (data.candidate_students && data.candidate_students.length) {
+            html += '<div style="font-size:12px; color:var(--muted);">花名册相近学生（点击选择）：</div><div class="opt-pick-row">';
+            for (var ci = 0; ci < data.candidate_students.length; ci++) {
+              var st = data.candidate_students[ci];
+              html += '<button type="button" class="cand-chip" data-no="' + esc(st.no) + '" data-name="' + esc(st.name) + '">' + esc(st.no) + ' ' + esc(st.name) + '</button>';
+            }
+            html += '</div>';
+          }
+          html += '</div>';
+        } else {
+          html += '<div style="font-size:13.5px; font-weight:700;">学生：' + esc(data.student_no) + ' ' + esc(data.student_name || "") + '</div>';
+        }
+
+        var uqs = data.uncertain_questions || [];
+        if (uqs.length) {
+          html += '<div style="font-size:13px; font-weight:700; color:var(--amber);">以下 ' + uqs.length + ' 道选择题请点选真实填涂答案：</div>';
+          for (var i = 0; i < uqs.length; i++) {
+            var q = uqs[i];
+            confirmOverrides[q.no] = q.detected_answer || "";
+            html += '<div class="confirm-block">';
+            html += '<div style="display:flex; justify-content:space-between; font-size:13px;"><strong>第 ' + esc(q.no) + ' 题</strong><span style="color:var(--coral);">' + esc(q.uncertain_reason) + '</span></div>';
+            if (q.crop_data_url) {
+              html += '<img class="crop-preview" src="' + q.crop_data_url + '" alt="题目裁图" />';
+            }
+            html += '<div class="opt-pick-row" data-qno="' + esc(q.no) + '">';
+            var opts = q.options || ["A", "B", "C", "D"];
+            for (var j = 0; j < opts.length; j++) {
+              var opt = opts[j];
+              var act = (confirmOverrides[q.no] === opt) ? " active" : "";
+              html += '<button type="button" class="opt-pick-btn' + act + '" data-val="' + esc(opt) + '">' + esc(opt) + '</button>';
+            }
+            html += '<button type="button" class="opt-pick-btn' + (confirmOverrides[q.no] === "" ? " active" : "") + '" data-val="" style="font-size:12px;">留空</button>';
+            html += '</div></div>';
+          }
+        }
+
+        body.innerHTML = html;
+
+        body.querySelectorAll(".cand-chip").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            document.getElementById("cfm-stu-no").value = this.dataset.no;
+            document.getElementById("cfm-stu-name").value = this.dataset.name;
+            body.querySelectorAll(".cand-chip").forEach(function (b) { b.classList.remove("active"); });
+            this.classList.add("active");
+          });
+        });
+        body.querySelectorAll(".opt-pick-row[data-qno]").forEach(function (row) {
+          var qno = row.dataset.qno;
+          row.querySelectorAll(".opt-pick-btn").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              confirmOverrides[qno] = this.dataset.val;
+              row.querySelectorAll(".opt-pick-btn").forEach(function (b) { b.classList.remove("active"); });
+              this.classList.add("active");
+            });
+          });
+        });
+
+        document.getElementById("confirm-modal").classList.add("show");
+      }
+
+      document.getElementById("btn-confirm-skip").addEventListener("click", function () {
+        document.getElementById("confirm-modal").classList.remove("show");
+        pausedForModal = false;
+        pendingData = null;
+        cooldownUntil = Date.now() + 1800;
+        document.getElementById("guide-box").classList.remove("locked");
+      });
+
+      document.getElementById("btn-confirm-submit").addEventListener("click", function () {
+        if (!pendingData) return;
+        var stuNoEl = document.getElementById("cfm-stu-no");
+        var stuNameEl = document.getElementById("cfm-stu-name");
+        var payload = {
+          pending_token: pendingData.pending_token,
+          class_id: currentClassId,
+          student_no: stuNoEl ? stuNoEl.value.trim() : pendingData.student_no,
+          student_name: stuNameEl ? stuNameEl.value.trim() : pendingData.student_name,
+          overrides: confirmOverrides
+        };
+        var btn = this;
+        btn.disabled = true;
+        fetch("/api/scan/confirm", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            btn.disabled = false;
+            document.getElementById("confirm-modal").classList.remove("show");
+            pausedForModal = false;
+            pendingData = null;
+            cooldownUntil = Date.now() + 2400;
+            document.getElementById("guide-box").classList.remove("locked");
+            if (d && d.ok) {
+              showScoreToast(d.record);
+              refreshProgress();
+            } else {
+              alert((d && d.error) || "确认提交失败");
+            }
+          })
+          .catch(function () { btn.disabled = false; });
+      });
+
+      // Polling & Rendering Results / Edit List
+      function startStatsPolling() {
+        if (statsTimer) clearInterval(statsTimer);
+        statsTimer = setInterval(function () {
+          if (currentExamId) refreshProgress(true);
+        }, 3000);
+      }
+
+      function refreshProgress(silent) {
+        if (!currentExamId) return;
+        var url = "/api/scan/records?exam_id=" + encodeURIComponent(currentExamId) +
+                  "&class_id=" + encodeURIComponent(currentClassId || "");
+        fetch(url, { credentials: "same-origin" })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (!d || !d.ok) return;
+            recordsCache = d.records || [];
+            var st = d.stats || {};
+            var totalCls = getCurrentClassSize();
+            var progText = totalCls > 0 ? (st.total_scanned + " / " + totalCls) : (st.total_scanned + " 张");
+
+            document.getElementById("setup-progress-badge").textContent = progText;
+            document.getElementById("cam-progress-chip").textContent = "扫描进度: " + progText + (totalCls > 0 && st.total_scanned >= totalCls ? " 😊" : "");
+            document.getElementById("cam-ai-chip").textContent = "4路并发批改: 完成 " + (st.ai_done || 0) + " / 进行中 " + ((st.ai_running || 0) + (st.ai_pending || 0)) + (st.ai_failed ? (" / 失败 " + st.ai_failed) : "");
+            document.getElementById("setup-ai-summary").textContent =
+              "填空/作文批改：已完成 " + (st.ai_done || 0) + " · 排队/批改中 " + ((st.ai_running || 0) + (st.ai_pending || 0)) + (st.ai_failed ? (" · 失败 " + st.ai_failed) : "");
+
+            renderResultsList(st);
+            renderEditList();
+          })
+          .catch(function () { if (!silent) {} });
+      }
+
+      function renderResultsList(st) {
+        var qEl = document.getElementById("res-queue-text");
+        var retryBtn = document.getElementById("btn-retry-all-ai");
+        qEl.textContent = "共 " + (st.total_scanned || 0) + " 人 · AI 完成 " + (st.ai_done || 0) + " · 批改中/排队 " + ((st.ai_running || 0) + (st.ai_pending || 0)) + (st.ai_failed ? (" · 失败 " + st.ai_failed) : "");
+        retryBtn.style.display = (st.ai_failed > 0) ? "inline-flex" : "none";
+
+        var listEl = document.getElementById("res-list");
+        if (!recordsCache.length) {
+          listEl.innerHTML = '<div class="card" style="text-align:center; color:var(--muted);">暂无扫描记录，请先开始扫描批改。</div>';
+          return;
+        }
+
+        var html = "";
+        for (var i = 0; i < recordsCache.length; i++) {
+          var r = recordsCache[i];
+          var badge = r.subjective_status === "done" ? '<span class="badge badge-teal">已完成</span>'
+            : (r.subjective_status === "running" ? '<span class="badge badge-amber">AI 批改中</span>'
+            : (r.subjective_status === "pending" ? '<span class="badge badge-neutral">排队中</span>'
+            : (r.subjective_status === "failed" ? '<span class="badge badge-coral">失败</span>' : '<span class="badge badge-neutral">无主观题</span>')));
+
+          html += '<div class="result-card">';
+          html += '<div class="result-head">' +
+            '<div style="display:flex; align-items:center; gap:8px;">' +
+              '<span class="seq-tag">#' + r.scan_seq + '</span>' +
+              '<div><strong>' + esc(r.student_no) + ' ' + esc(r.student_name) + '</strong><div style="font-size:11.5px; color:var(--muted);">' + esc(r.class_name || "") + (r.detected_name && r.detected_name !== r.student_name ? (' · 卷面手写:' + esc(r.detected_name)) : '') + '</div></div>' +
+            '</div>' + badge + '</div>';
+
+          html += '<div class="score-strip">' +
+            '<div class="score-cell"><span>选择</span><strong>' + r.objective_score + '</strong></div>' +
+            '<div class="score-cell"><span>填空</span><strong>' + (r.subjective_status === "done" ? r.fill_score : '-') + '</strong></div>' +
+            '<div class="score-cell"><span>作文</span><strong>' + (r.subjective_status === "done" ? r.essay_score : '-') + '</strong></div>' +
+            '<div class="score-cell"><span>总分</span><strong style="color:var(--teal);">' + r.total_score + '</strong></div>' +
+          '</div>';
+
+          if (r.subjective_status === "done") {
+            var fills = r.fill_items || [];
+            if (fills.length) {
+              var wrongFills = fills.filter(function (f) { return !f.is_correct; });
+              if (!wrongFills.length) {
+                html += '<div class="fill-ok-row">✓ 填空题全部正确（' + r.fill_score + ' / ' + r.fill_max + ' 分）</div>';
+              } else {
+                for (var fi = 0; fi < wrongFills.length; fi++) {
+                  var wf = wrongFills[fi];
+                  html += '<div class="fill-wrong-row"><strong>第 ' + esc(wf.no) + ' 题</strong>（' + wf.earned_score + '/' + wf.max_score + '）：手写「' + esc(wf.student_answer || "空") + '」｜标准「' + esc(wf.standard) + '」<br/><span style="color:#A62D2A;">错因：' + esc(wf.error_detail || "答案不符") + '</span></div>';
+                }
+              }
+            }
+            var essays = r.essay_items || [];
+            for (var ei = 0; ei < essays.length; ei++) {
+              var es = essays[ei];
+              html += '<div class="essay-box"><strong>作文预估：' + es.estimated_score + ' / ' + es.max_score + ' 分</strong><div style="margin-top:4px; color:var(--ink);">评语：' + esc(es.comment || "暂无评语") + '</div></div>';
+            }
+          } else if (r.subjective_status === "failed") {
+            html += '<div style="font-size:12.5px; color:var(--coral);">' + esc(r.subjective_error || "AI 批改失败") + ' <button type="button" class="btn btn-outline btn-sm" data-retry-id="' + esc(r.id) + '" style="margin-left:6px;">重试</button></div>';
+          }
+
+          html += '<div style="display:flex; justify-content:flex-end;"><button type="button" class="btn btn-outline btn-sm" data-edit-id="' + esc(r.id) + '">查看原图 / 改成绩</button></div>';
+          html += '</div>';
+        }
+
+        listEl.innerHTML = html;
+        listEl.querySelectorAll("[data-retry-id]").forEach(function (b) {
+          b.addEventListener("click", function () { retryAi("", this.dataset.retryId); });
+        });
+        listEl.querySelectorAll("[data-edit-id]").forEach(function (b) {
+          b.addEventListener("click", function () { openEditDrawer(this.dataset.editId); });
+        });
+      }
+
+      document.getElementById("btn-retry-all-ai").addEventListener("click", function () {
+        retryAi(currentExamId, "");
+      });
+      function retryAi(examId, id) {
+        fetch("/api/scan/retry-ai", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ exam_id: examId, id: id })
+        }).then(function () { refreshProgress(); });
+      }
+
+      // Edit Grades Tab
+      function renderEditList() {
+        var kw = document.getElementById("edit-search").value.trim().toLowerCase();
+        var sortBy = document.getElementById("edit-sort").value;
+        var filtered = recordsCache.filter(function (r) {
+          if (!kw) return true;
+          return String(r.student_no || "").toLowerCase().indexOf(kw) >= 0 ||
+                 String(r.student_name || "").toLowerCase().indexOf(kw) >= 0;
+        });
+
+        filtered.sort(function (a, b) {
+          if (sortBy === "no") return String(a.student_no || "").localeCompare(String(b.student_no || ""));
+          if (sortBy === "score") return (b.total_score || 0) - (a.total_score || 0);
+          return (a.scan_seq || 0) - (b.scan_seq || 0);
+        });
+
+        // Stats
+        var statsBar = document.getElementById("edit-stats-bar");
+        if (filtered.length) {
+          var sum = 0, hi = -1e9, lo = 1e9;
+          for (var i = 0; i < filtered.length; i++) {
+            var sc = Number(filtered[i].total_score || 0);
+            sum += sc; if (sc > hi) hi = sc; if (sc < lo) lo = sc;
+          }
+          statsBar.innerHTML =
+            '<div class="stat-tile"><small>人数</small><b>' + filtered.length + '</b></div>' +
+            '<div class="stat-tile"><small>均分</small><b>' + (sum / filtered.length).toFixed(1) + '</b></div>' +
+            '<div class="stat-tile"><small>最高</small><b>' + hi + '</b></div>' +
+            '<div class="stat-tile"><small>最低</small><b>' + lo + '</b></div>';
+        } else {
+          statsBar.innerHTML =
+            '<div class="stat-tile"><small>人数</small><b>0</b></div>' +
+            '<div class="stat-tile"><small>均分</small><b>0</b></div>' +
+            '<div class="stat-tile"><small>最高</small><b>0</b></div>' +
+            '<div class="stat-tile"><small>最低</small><b>0</b></div>';
+        }
+
+        var listEl = document.getElementById("edit-list");
+        if (!filtered.length) {
+          listEl.innerHTML = '<div class="card" style="text-align:center; color:var(--muted);">暂无匹配的成绩记录</div>';
+          return;
+        }
+
+        var html = "";
+        for (var j = 0; j < filtered.length; j++) {
+          var r = filtered[j];
+          html += '<div class="grade-row" data-id="' + esc(r.id) + '">' +
+            '<div>' +
+              '<div style="font-size:15px; font-weight:700;">' + esc(r.student_no) + ' ' + esc(r.student_name) + '</div>' +
+              '<div style="font-size:12px; color:var(--muted);">#' + r.scan_seq + ' · 选 ' + r.objective_score + ' · 填 ' + r.fill_score + ' · 作 ' + r.essay_score + '</div>' +
+            '</div>' +
+            '<div style="text-align:right;">' +
+              '<div style="font-size:20px; font-weight:800; color:var(--teal);">' + r.total_score + '</div>' +
+              '<div style="font-size:11px; color:var(--muted);">点击修改 →</div>' +
+            '</div>' +
+          '</div>';
+        }
+        listEl.innerHTML = html;
+        listEl.querySelectorAll(".grade-row").forEach(function (row) {
+          row.addEventListener("click", function () { openEditDrawer(this.dataset.id); });
+        });
+      }
+
+      function openEditDrawer(id) {
+        var r = null;
+        for (var i = 0; i < recordsCache.length; i++) if (recordsCache[i].id === id) { r = recordsCache[i]; break; }
+        if (!r) return;
+        editingRec = JSON.parse(JSON.stringify(r));
+
+        document.getElementById("drawer-title").textContent = "修改成绩 · " + editingRec.student_no + " " + editingRec.student_name;
+        var html = '<div style="display:grid; grid-template-columns:100px 1fr; gap:8px;">' +
+          '<div><label class="field-label">学号</label><input type="text" class="text-input" id="ed-no" value="' + esc(editingRec.student_no) + '" /></div>' +
+          '<div><label class="field-label">姓名</label><input type="text" class="text-input" id="ed-name" value="' + esc(editingRec.student_name) + '" /></div>' +
+          '</div>';
+
+        if (editingRec.has_subjective_img || editingRec.has_header_img) {
+          html += '<details><summary style="font-size:13px; font-weight:700; color:var(--blue); cursor:pointer;">展开查看扫描原图（页眉 / 填空作文）</summary><div style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">';
+          if (editingRec.has_header_img) {
+            html += '<img class="crop-preview" src="/api/scan/image?exam_id=' + encodeURIComponent(editingRec.exam_id) + '&id=' + encodeURIComponent(editingRec.id) + '&part=hdr" alt="页眉" />';
+          }
+          if (editingRec.has_subjective_img) {
+            html += '<img class="crop-preview" src="/api/scan/image?exam_id=' + encodeURIComponent(editingRec.exam_id) + '&id=' + encodeURIComponent(editingRec.id) + '&part=sub" alt="填空作文" />';
+          }
+          html += '</div></details>';
+        }
+
+        // Fill items
+        if (editingRec.fill_items && editingRec.fill_items.length) {
+          html += '<div style="font-size:13.5px; font-weight:700;">填空 / 简答题</div>';
+          for (var fi = 0; fi < editingRec.fill_items.length; fi++) {
+            var f = editingRec.fill_items[fi];
+            html += '<div class="edit-q-row">' +
+              '<div class="edit-q-top"><strong>第 ' + esc(f.no) + ' 题（满分 ' + f.max_score + '）</strong>' +
+              '<div class="quick-score-btns">' +
+                '<button type="button" class="qs-btn" data-fi="' + fi + '" data-sc="' + f.max_score + '">满分</button>' +
+                '<button type="button" class="qs-btn" data-fi="' + fi + '" data-sc="' + (f.max_score / 2) + '">半对</button>' +
+                '<button type="button" class="qs-btn" data-fi="' + fi + '" data-sc="0">0分</button>' +
+              '</div></div>' +
+              '<div style="font-size:12px; color:var(--muted);">标准：' + esc(f.standard) + ' ｜ 手写：' + esc(f.student_answer || "空") + '</div>' +
+              '<div style="display:grid; grid-template-columns:80px 1fr; gap:6px;">' +
+                '<input type="number" step="0.5" min="0" max="' + f.max_score + '" class="text-input ed-f-score" data-fi="' + fi + '" value="' + f.earned_score + '" style="padding:7px;" />' +
+                '<input type="text" class="text-input ed-f-err" data-fi="' + fi + '" placeholder="错因备注（可选）" value="' + esc(f.error_detail) + '" style="padding:7px; font-size:13px;" />' +
+              '</div></div>';
+          }
+        }
+
+        // Essay items
+        if (editingRec.essay_items && editingRec.essay_items.length) {
+          html += '<div style="font-size:13.5px; font-weight:700;">作文题</div>';
+          for (var ei = 0; ei < editingRec.essay_items.length; ei++) {
+            var es = editingRec.essay_items[ei];
+            html += '<div class="edit-q-row">' +
+              '<div class="edit-q-top"><strong>第 ' + esc(es.no) + ' 题（满分 ' + es.max_score + '）</strong>' +
+              '<input type="number" step="0.5" min="0" max="' + es.max_score + '" class="text-input ed-e-score" data-ei="' + ei + '" value="' + es.estimated_score + '" style="width:88px; padding:6px;" /></div>' +
+              '<textarea class="textarea-box ed-e-comment" data-ei="' + ei + '" placeholder="作文评语">' + esc(es.comment) + '</textarea>' +
+              '</div>';
+          }
+        }
+
+        // Objective items quick edit
+        if (editingRec.objective_items && editingRec.objective_items.length) {
+          html += '<details><summary style="font-size:13.5px; font-weight:700; cursor:pointer;">展开修改选择题（当前 ' + editingRec.objective_score + ' / ' + editingRec.objective_max + ' 分）</summary><div style="display:flex; flex-direction:column; gap:6px; margin-top:8px;">';
+          for (var oi = 0; oi < editingRec.objective_items.length; oi++) {
+            var o = editingRec.objective_items[oi];
+            html += '<div style="display:flex; align-items:center; justify-content:space-between; font-size:13px; padding:6px 8px; border-radius:8px; background:' + (o.is_correct ? 'var(--teal-soft)' : 'var(--coral-soft)') + ';">' +
+              '<span><strong>' + esc(o.no) + '.</strong> 填:' + esc(o.selected || "空") + ' / 标:' + esc(o.standard) + '</span>' +
+              '<input type="number" step="0.5" min="0" max="' + o.max_score + '" class="text-input ed-o-score" data-oi="' + oi + '" value="' + o.earned_score + '" style="width:68px; padding:4px 6px; font-size:13px;" />' +
+              '</div>';
+          }
+          html += '</div></details>';
+        }
+
+        var body = document.getElementById("drawer-body");
+        body.innerHTML = html;
+        body.querySelectorAll(".qs-btn").forEach(function (b) {
+          b.addEventListener("click", function () {
+            var fi = parseInt(this.dataset.fi, 10);
+            var inp = body.querySelector('.ed-f-score[data-fi="' + fi + '"]');
+            if (inp) inp.value = this.dataset.sc;
+          });
+        });
+
+        document.getElementById("edit-drawer").classList.add("show");
+      }
+
+      document.getElementById("btn-drawer-close").addEventListener("click", function () {
+        document.getElementById("edit-drawer").classList.remove("show");
+        editingRec = null;
+      });
+
+      document.getElementById("btn-drawer-save").addEventListener("click", function () {
+        if (!editingRec) return;
+        var body = document.getElementById("drawer-body");
+        editingRec.student_no = document.getElementById("ed-no").value.trim();
+        editingRec.student_name = document.getElementById("ed-name").value.trim();
+
+        body.querySelectorAll(".ed-f-score").forEach(function (inp) {
+          var fi = parseInt(inp.dataset.fi, 10);
+          editingRec.fill_items[fi].earned_score = parseFloat(inp.value) || 0;
+        });
+        body.querySelectorAll(".ed-f-err").forEach(function (inp) {
+          var fi = parseInt(inp.dataset.fi, 10);
+          editingRec.fill_items[fi].error_detail = inp.value.trim();
+        });
+        body.querySelectorAll(".ed-e-score").forEach(function (inp) {
+          var ei = parseInt(inp.dataset.ei, 10);
+          editingRec.essay_items[ei].estimated_score = parseFloat(inp.value) || 0;
+        });
+        body.querySelectorAll(".ed-e-comment").forEach(function (inp) {
+          var ei = parseInt(inp.dataset.ei, 10);
+          editingRec.essay_items[ei].comment = inp.value.trim();
+        });
+        body.querySelectorAll(".ed-o-score").forEach(function (inp) {
+          var oi = parseInt(inp.dataset.oi, 10);
+          editingRec.objective_items[oi].earned_score = parseFloat(inp.value) || 0;
+        });
+
+        fetch("/api/scan/update-grade", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(editingRec)
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (d && d.ok) {
+              document.getElementById("edit-drawer").classList.remove("show");
+              editingRec = null;
+              refreshProgress();
+            } else {
+              alert((d && d.error) || "保存失败");
+            }
+          });
+      });
+
+      document.getElementById("btn-drawer-delete").addEventListener("click", function () {
+        if (!editingRec || !confirm("确定删除 " + editingRec.student_no + " " + editingRec.student_name + " 的这条成绩记录吗？")) return;
+        fetch("/api/scan/delete-record", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: editingRec.id })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function () {
+            document.getElementById("edit-drawer").classList.remove("show");
+            editingRec = null;
+            refreshProgress();
+          });
+      });
+
+      bootstrap();
+    })();
+  </script>
+</body>
+</html>

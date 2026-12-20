@@ -98,7 +98,7 @@ namespace YingPiBao
         private const int SessionMaxAgeSeconds = 7776000; // 90 * 86400
         private const string SessionCookieName = "ypb_session";
 
-        private static readonly object DataLock = new object();
+        internal static readonly object DataLock = new object();
         private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
         private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
 
@@ -146,6 +146,8 @@ namespace YingPiBao
             EnsureJsonArrayFile(_examsPath);
             EnsureSettingsFile();
             EnsureDashboardData();
+            GradingManager.Initialize(_dataDir);
+            ScanServer.InitializeAndStart(_secretsDir, _webDir);
 
             var listener = new HttpListener();
             listener.Prefixes.Add("http://localhost:8666/");
@@ -238,7 +240,7 @@ namespace YingPiBao
             }
         }
 
-        private static AppSettings LoadSettingsUnlocked()
+        internal static AppSettings LoadSettingsUnlocked()
         {
             if (!File.Exists(_settingsPath)) return new AppSettings();
             string raw = File.ReadAllText(_settingsPath, Utf8NoBom);
@@ -254,7 +256,7 @@ namespace YingPiBao
             WriteAllTextAtomic(_settingsPath, Json.Serialize(s));
         }
 
-        private static List<ExamRecord> LoadExamsUnlocked()
+        internal static List<ExamRecord> LoadExamsUnlocked()
         {
             if (!File.Exists(_examsPath)) return new List<ExamRecord>();
             string raw = File.ReadAllText(_examsPath, Utf8NoBom);
@@ -661,7 +663,7 @@ namespace YingPiBao
             WriteAllTextAtomic(_sessionsPath, Json.Serialize(sessions));
         }
 
-        private static List<ClassRecord> LoadClassesUnlocked()
+        internal static List<ClassRecord> LoadClassesUnlocked()
         {
             if (!File.Exists(_classesPath)) return new List<ClassRecord>();
             string raw = File.ReadAllText(_classesPath, Utf8NoBom);
@@ -714,12 +716,10 @@ namespace YingPiBao
             return list;
         }
 
-        private static string GetAuthenticatedUsername(HttpListenerRequest request)
+        internal static string GetAuthenticatedUsernameByToken(string token)
         {
-            string token = GetCookieValue(request, SessionCookieName);
             if (string.IsNullOrEmpty(token)) return null;
             string tokenHash = Sha256Hex(token);
-
             lock (DataLock)
             {
                 var sessions = LoadAndPruneSessionsUnlocked();
@@ -732,6 +732,12 @@ namespace YingPiBao
                 }
             }
             return null;
+        }
+
+        private static string GetAuthenticatedUsername(HttpListenerRequest request)
+        {
+            string token = GetCookieValue(request, SessionCookieName);
+            return GetAuthenticatedUsernameByToken(token);
         }
 
         private static string GetCookieValue(HttpListenerRequest request, string cookieName)
@@ -873,6 +879,18 @@ namespace YingPiBao
                 else if (method == "POST" && path == "/api/exams/recognize-answers")
                 {
                     HandleRecognizeAnswersPost(request, response);
+                }
+                else if (method == "GET" && path == "/api/scan/connect-info")
+                {
+                    HandleScanConnectInfoGet(request, response);
+                }
+                else if (method == "GET" && path == "/api/scan/qr")
+                {
+                    HandleScanQrGet(request, response);
+                }
+                else if (path == "/mobile" || path.StartsWith("/api/scan/", StringComparison.Ordinal))
+                {
+                    DelegateToScanServer(request, response);
                 }
                 else if (method == "GET" && path == "/analytics")
                 {
@@ -1781,6 +1799,89 @@ namespace YingPiBao
             SendJson(response, 200, Json.Serialize(recRes));
         }
 
+        private static void HandleScanConnectInfoGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+            SendJson(response, 200, Json.Serialize(ScanServer.GetConnectInfo()));
+        }
+
+        private static void HandleScanQrGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendText(response, 401, "Unauthorized");
+                return;
+            }
+            var info = ScanServer.GetConnectInfo();
+            string pairUrl = info.ContainsKey("pair_url") ? Convert.ToString(info["pair_url"]) : "";
+            string svg = ScanServer.RenderQrSvg(pairUrl);
+            byte[] data = Utf8NoBom.GetBytes(svg);
+            response.StatusCode = 200;
+            response.ContentType = "image/svg+xml; charset=utf-8";
+            response.Headers.Add("Cache-Control", "no-store");
+            response.ContentLength64 = data.Length;
+            response.OutputStream.Write(data, 0, data.Length);
+        }
+
+        private static void DelegateToScanServer(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            var raw = new RawHttpRequest();
+            raw.Method = request.HttpMethod;
+            raw.RawUrl = request.RawUrl;
+            raw.Path = request.Url.AbsolutePath;
+            raw.QueryString = request.Url.Query.StartsWith("?") ? request.Url.Query.Substring(1) : request.Url.Query;
+            raw.IsHttps = false;
+            foreach (string key in request.Headers.AllKeys)
+            {
+                if (!string.IsNullOrEmpty(key)) raw.Headers[key] = request.Headers[key];
+            }
+
+            if (request.HasEntityBody)
+            {
+                byte[] bodyBytes;
+                bool tooLarge;
+                if (!TryReadBody(request, out bodyBytes, out tooLarge))
+                {
+                    SendJson(response, tooLarge ? 413 : 400, "{\"ok\":false,\"error\":\"请求过大或无效\"}");
+                    return;
+                }
+                raw.Body = bodyBytes;
+            }
+
+            ScanServer.DispatchSharedRoute(raw, delegate(int status, string statusText, string contentType, byte[] body, string[] extraHeaders)
+            {
+                response.StatusCode = status;
+                response.ContentType = contentType;
+                if (extraHeaders != null)
+                {
+                    for (int i = 0; i < extraHeaders.Length; i++)
+                    {
+                        string h = extraHeaders[i];
+                        if (string.IsNullOrEmpty(h)) continue;
+                        int colon = h.IndexOf(':');
+                        if (colon > 0)
+                        {
+                            string hn = h.Substring(0, colon).Trim();
+                            string hv = h.Substring(colon + 1).Trim();
+                            if (string.Equals(hn, "Location", StringComparison.OrdinalIgnoreCase))
+                                response.RedirectLocation = hv;
+                            else
+                                response.Headers.Add(hn, hv);
+                        }
+                    }
+                }
+                byte[] safeBody = body ?? new byte[0];
+                response.ContentLength64 = safeBody.Length;
+                if (safeBody.Length > 0) response.OutputStream.Write(safeBody, 0, safeBody.Length);
+            });
+        }
+
         private static void HandleDeleteExamPost(HttpListenerRequest request, HttpListenerResponse response)
         {
             string username = GetAuthenticatedUsername(request);
@@ -2196,7 +2297,7 @@ namespace YingPiBao
                 "<title>英批宝 - " + HtmlEncode(title) + "</title>" +
                 "<link rel=\"icon\" href=\"/favicon.ico\" />" +
                 "<link rel=\"icon\" type=\"image/png\" href=\"/icon.png\" />" +
-                "<link rel=\"stylesheet\" href=\"/static/style.css?v=8\" />" +
+                "<link rel=\"stylesheet\" href=\"/static/style.css?v=9\" />" +
                 "</head><body>" +
                 "<header class=\"topbar\"><div class=\"topbar-inner\">" +
                 "<a class=\"brand\" href=\"/\"><img src=\"/icon.png\" alt=\"英批宝图标\" /><span class=\"brand-name\">英批宝</span></a>" +
