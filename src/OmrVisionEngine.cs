@@ -227,7 +227,7 @@ namespace YingPiBao
                 double botW = Dist(fullQuad[3], fullQuad[2]);
                 double leftH = Dist(fullQuad[0], fullQuad[3]);
                 double rightH = Dist(fullQuad[1], fullQuad[2]);
-                if (topW < 260 || botW < 260 || leftH < 150 || rightH < 150)
+                if (topW < 260 || botW < 260 || leftH < 120 || rightH < 120)
                 {
                     result.need_realign = true;
                     result.error = "答题卡距离过远，请拉近相机对准黑色边框";
@@ -813,7 +813,7 @@ namespace YingPiBao
                 int bh = bs.MaxY - bs.MinY + 1;
                 double wFrac = (double)bw / w;
                 double hFrac = (double)bh / h;
-                if (wFrac < 0.25 || wFrac > 0.99 || hFrac < 0.14 || hFrac > 0.94) continue;
+                if (wFrac < 0.25 || wFrac > 0.99 || hFrac < 0.11 || hFrac > 0.94) continue;
 
                 double aspect = (double)bw / Math.Max(1.0, bh);
                 if (aspect < expectedAspect * 0.50 || aspect > expectedAspect * 1.90) continue;

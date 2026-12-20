@@ -155,23 +155,49 @@
       font-size: 11.5px; font-weight: 600;
     }
     .guide-wrap {
-      position: relative; z-index: 4; flex: 1; display: flex; flex-direction: column;
-      align-items: center; justify-content: center; padding: 12px;
+      position: relative; z-index: 4; flex: 1; min-height: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; padding: 6px 12px 4px;
       pointer-events: none;
     }
     .guide-box {
-      width: 92%; max-width: 480px; aspect-ratio: 182 / 92;
-      border: 3.5px solid #FFE227;
-      border-radius: 4px;
-      box-shadow: 0 0 0 9999px rgba(0,0,0,0.26);
+      position: relative;
+      height: calc(100% - 34px);
+      max-height: 100%;
+      width: auto;
+      max-width: 92vw;
+      aspect-ratio: 210 / 297;
+      border: 3px solid #FFE227;
+      border-radius: 6px;
+      box-shadow: 0 0 0 9999px rgba(0,0,0,0.28);
       transition: border-color 0.18s ease, box-shadow 0.18s ease;
     }
     .guide-box.locked {
       border-color: #2EE59D;
     }
+    .guide-omr-zone {
+      position: absolute;
+      left: 6.7%;
+      right: 6.7%;
+      top: 10%;
+      height: 31%;
+      border: 1.5px dashed rgba(255, 226, 39, 0.78);
+      border-radius: 3px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-end;
+      padding: 3px 6px;
+    }
+    .guide-omr-zone span {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: rgba(255, 226, 39, 0.92);
+      background: rgba(0, 0, 0, 0.38);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
     .guide-tip {
-      margin-top: 12px; padding: 5px 14px; border-radius: 999px;
-      background: rgba(0,0,0,0.65); color: #fff; font-size: 12.5px; font-weight: 600;
+      margin-top: 8px; padding: 4px 12px; border-radius: 999px;
+      background: rgba(0,0,0,0.65); color: #fff; font-size: 12px; font-weight: 600;
       text-align: center;
     }
     .cam-hud-bottom {
@@ -398,8 +424,10 @@
           <div class="ai-mini-chip" id="cam-ai-chip">4路并发批改: 完成 0 / 处理中 0</div>
 
           <div class="guide-wrap">
-            <div class="guide-box" id="guide-box"></div>
-            <div class="guide-tip" id="guide-tip">将黑色答题卡外框对准黄色取景框</div>
+            <div class="guide-box" id="guide-box">
+              <div class="guide-omr-zone" id="guide-omr-zone"><span>选择题黑框区</span></div>
+            </div>
+            <div class="guide-tip" id="guide-tip">将整张竖版 A4 答题卡对准黄色取景框</div>
           </div>
 
           <div class="cam-hud-bottom">
@@ -526,7 +554,7 @@
         <button type="button" class="btn btn-outline btn-sm" id="btn-help-close">知道了</button>
       </div>
       <div class="modal-sheet-body" style="font-size:13.5px; line-height:1.6;">
-        <div>1. <strong>无感连扫：</strong>将黑色答题卡外框完整对准黄色取景框，保持稳定约半秒，边框变绿即自动抓拍识别，直接弹出选择题分数。</div>
+        <div>1. <strong>无感连扫：</strong>将整张竖版 A4 答题卡四边对准黄色取景框，并让上半部黑色选择题外框落入虚线参考区内，保持稳定约半秒，边框变绿即自动抓拍识别并弹出选择题分数。</div>
         <div>2. <strong>防误判询问：</strong>只要有任意一道选择题涂得太浅/疑似多选/漏涂，或者学号涂得不确定、花名册找不到，会立即弹出高清局部裁图请你点选确认。</div>
         <div>3. <strong>4 路并发后台批改：</strong>确认一张后，填空题和作文题会立即交给 DeepSeek 以 4 路并发在后台批改。全部扫完后点击「查看填空/作文」即可按扫描顺序看结果。</div>
         <div>4. <strong>改成绩：</strong>底部切换到「改成绩」，可查看原卷图片并修改任意学生的分数、错因与评语。</div>
@@ -746,12 +774,13 @@
           tip.textContent = "当前环境不支持实时摄像头，请点「相册/拍照」上传";
           return;
         }
+        var isPortrait = window.innerHeight >= window.innerWidth;
         navigator.mediaDevices.getUserMedia({
           audio: false,
           video: {
             facingMode: { ideal: facingMode },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 }
+            width: { ideal: isPortrait ? 1440 : 1920 },
+            height: { ideal: isPortrait ? 1920 : 1440 }
           }
         })
           .then(function (stream) {
@@ -759,7 +788,7 @@
             var video = document.getElementById("cam-video");
             video.srcObject = stream;
             video.play();
-            tip.textContent = autoMode ? "将黑色答题卡外框对准黄色取景框" : "手动模式：对准后点「拍一张」";
+            tip.textContent = autoMode ? "将整张竖版 A4 答题卡对准黄色取景框" : "手动模式：对准整页 A4 后点「拍一张」";
             scanLoopTimer = setInterval(function () {
               if (!autoMode || scanBusy || pausedForModal) return;
               if (Date.now() < cooldownUntil) return;
@@ -802,7 +831,7 @@
         var video = document.getElementById("cam-video");
         if (!video || !video.videoWidth || !video.videoHeight) return;
         var canvas = document.getElementById("cam-canvas");
-        var maxSide = 1600;
+        var maxSide = 2000;
         var vw = video.videoWidth;
         var vh = video.videoHeight;
         var scale = Math.min(1, maxSide / Math.max(vw, vh));
@@ -811,9 +840,10 @@
         var ctx = canvas.getContext("2d");
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-        // Compute normalized guide rectangle relative to video viewport
+        // Compute normalized guide rectangle targeting the OMR black box zone inside portrait A4 guide
         var stageRect = video.getBoundingClientRect();
-        var boxRect = document.getElementById("guide-box").getBoundingClientRect();
+        var zoneEl = document.getElementById("guide-omr-zone") || document.getElementById("guide-box");
+        var boxRect = zoneEl.getBoundingClientRect();
         var guide = null;
         if (stageRect.width > 0 && stageRect.height > 0) {
           guide = [
