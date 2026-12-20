@@ -151,11 +151,12 @@ namespace YingPiBao
             ScanServer.InitializeAndStart(_secretsDir, _webDir);
 
             var listener = new HttpListener();
-            listener.Prefixes.Add("http://localhost:8666/");
-            listener.Prefixes.Add("http://127.0.0.1:8666/");
+            listener.Prefixes.Add("http://127.0.0.1:8667/");
             listener.Start();
 
-            Console.WriteLine("英批宝 服务已启动: http://localhost:8666");
+            ScanServer.StartHttpsProxy(8666, 8667);
+
+            Console.WriteLine("英批宝 服务已启动: https://localhost:8666 （HTTP 自动跳转 HTTPS）");
 
             while (listener.IsListening)
             {
@@ -575,7 +576,24 @@ namespace YingPiBao
                 string path = request.Url.AbsolutePath;
                 string method = request.HttpMethod.ToUpperInvariant();
 
-                if (method == "GET" && path == "/favicon.ico")
+                if (method == "GET" && path == "/ca.cer")
+                {
+                    if (!string.IsNullOrEmpty(ScanServer.RootCaCerPath) && File.Exists(ScanServer.RootCaCerPath))
+                    {
+                        byte[] certBytes = File.ReadAllBytes(ScanServer.RootCaCerPath);
+                        response.StatusCode = 200;
+                        response.ContentType = "application/x-x509-ca-cert";
+                        response.AddHeader("Content-Disposition", "attachment; filename=\"YingPiBao-Root-CA.cer\"");
+                        response.AddHeader("Cache-Control", "no-cache");
+                        response.ContentLength64 = certBytes.Length;
+                        response.OutputStream.Write(certBytes, 0, certBytes.Length);
+                    }
+                    else
+                    {
+                        response.StatusCode = 404;
+                    }
+                }
+                else if (method == "GET" && path == "/favicon.ico")
                 {
                     ServeStaticFile(response, Path.Combine(_webDir, "favicon.ico"), "image/x-icon", "public, max-age=86400");
                 }

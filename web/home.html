@@ -468,8 +468,12 @@
         <div style="padding:8px 18px; border-radius:10px; background:#FAF6EC; border:1px solid var(--divider); font-size:14px;">
           手动配对码：<strong id="pair-pin-text" style="font-size:20px; letter-spacing:4px; color:var(--teal);">------</strong>
         </div>
-        <div style="font-size:12px; color:var(--ink-muted); line-height:1.5; text-align:left; background:#FAF6EC; padding:9px 12px; border-radius:10px;">
-          <strong>iPhone Safari 首次打开提示：</strong>因局域网摄像头需要 HTTPS，若提示「此连接非私人连接」，点 <strong>「显示详细信息」→「访问此网站」</strong> 放行一次即可。
+        <div style="font-size:12px; color:var(--ink-muted); line-height:1.6; text-align:left; background:#FAF6EC; padding:10px 12px; border-radius:10px; width:100%; box-sizing:border-box;">
+          <div style="color:var(--ink-primary); font-weight:700; margin-bottom:4px;">iPhone 信任 HTTPS 证书（一次设置，永久消除不安全提示）：</div>
+          <div>1. Safari 打开：<a id="pair-ca-link" href="#" target="_blank" style="color:var(--teal); font-weight:700; word-break:break-all;">读取中...</a> 下载描述文件</div>
+          <div>2. 打开「设置」→「通用」→「VPN与设备管理」安装 <strong>YingPiBao Local Root CA</strong></div>
+          <div>3. 打开「设置」→「通用」→「关于本机」→「证书信任设置」开启完全信任开关</div>
+          <div style="margin-top:4px; opacity:0.85;">临时跳过也可在提示页点「显示详细信息」→「访问此网站」。</div>
         </div>
         <div style="display:flex; gap:10px; width:100%;">
           <a href="/mobile" class="btn-outline" style="flex:1; justify-content:center;">电脑端打开批改/改成绩</a>
@@ -492,6 +496,11 @@
             lastUrl = d.pair_url || d.base_url || "";
             document.getElementById("pair-url-text").textContent = d.base_url || "";
             document.getElementById("pair-pin-text").textContent = d.pin || "------";
+            var caLink = document.getElementById("pair-ca-link");
+            if (caLink && d.ca_url) {
+              caLink.href = d.ca_url;
+              caLink.textContent = d.ca_url;
+            }
           });
       });
       document.getElementById("btn-pair-close").addEventListener("click", function () { modal.classList.add("hidden"); });

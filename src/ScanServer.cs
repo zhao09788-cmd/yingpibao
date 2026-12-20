@@ -22,6 +22,8 @@ namespace YingPiBao
         public string pin { get; set; }
         public string pfx_password { get; set; }
         public string cert_ips { get; set; }
+        public int cert_version { get; set; }
+        public string ca_thumbprint { get; set; }
         public List<string> session_hashes { get; set; }
 
         public ScanPairConfig()
@@ -30,6 +32,8 @@ namespace YingPiBao
             pin = "";
             pfx_password = "";
             cert_ips = "";
+            cert_version = 0;
+            ca_thumbprint = "";
             session_hashes = new List<string>();
         }
     }
@@ -59,6 +63,8 @@ namespace YingPiBao
         private static string _webDir;
         private static string _pairConfigPath;
         private static string _pfxPath;
+        private static string _rootCaPfxPath;
+        private static string _rootCaCerPath;
         private static ScanPairConfig _config;
         private static X509Certificate2 _tlsCert;
         private static TcpListener _listener;
@@ -66,8 +72,18 @@ namespace YingPiBao
         private static volatile bool _running;
         private static string _lastError = "";
 
+        private static TcpListener _proxyListenerV4;
+        private static TcpListener _proxyListenerV6;
+        private static Thread _proxyThreadV4;
+        private static Thread _proxyThreadV6;
+        private static int _proxyListenPort;
+        private static int _proxyBackendPort;
+        private static volatile bool _proxyRunning;
+
         public static bool IsRunning { get { return _running; } }
         public static string LastError { get { return _lastError; } }
+        internal static X509Certificate2 ServerCertificate { get { return _tlsCert; } }
+        internal static string RootCaCerPath { get { return _rootCaCerPath; } }
 
         public static string RenderQrSvg(string text)
         {
@@ -305,6 +321,8 @@ namespace YingPiBao
             _webDir = webDir;
             _pairConfigPath = Path.Combine(secretsDir, "scan_pair.json");
             _pfxPath = Path.Combine(secretsDir, "scan_tls.pfx");
+            _rootCaPfxPath = Path.Combine(secretsDir, "ypb_root_ca.pfx");
+            _rootCaCerPath = Path.Combine(secretsDir, "ypb_root_ca.cer");
 
             try
             {
@@ -334,7 +352,10 @@ namespace YingPiBao
         public static void Stop()
         {
             _running = false;
+            _proxyRunning = false;
             try { if (_listener != null) _listener.Stop(); } catch { }
+            try { if (_proxyListenerV4 != null) _proxyListenerV4.Stop(); } catch { }
+            try { if (_proxyListenerV6 != null) _proxyListenerV6.Stop(); } catch { }
         }
 
         public static Dictionary<string, object> GetConnectInfo()
@@ -360,6 +381,8 @@ namespace YingPiBao
             d["base_url"] = baseUrl;
             d["pair_url"] = baseUrl + "/?pair=" + Uri.EscapeDataString(token);
             d["pin"] = pin;
+            d["ca_url"] = "http://" + lanIp + ":" + ScanPort + "/ca.cer";
+            d["ca_trusted"] = IsRootCaInstalledInWindows();
             return d;
         }
 
@@ -378,7 +401,9 @@ namespace YingPiBao
                     string desc = (nic.Description ?? "").ToLowerInvariant();
                     string name = (nic.Name ?? "").ToLowerInvariant();
                     bool isVirtual = desc.Contains("virtual") || desc.Contains("hyper-v") || desc.Contains("vmware") ||
-                                     desc.Contains("wsl") || name.Contains("vethernet") || name.Contains("docker");
+                                     desc.Contains("wsl") || desc.Contains("tunnel") || desc.Contains("wintun") ||
+                                     desc.Contains("tap-") || name.Contains("vethernet") || name.Contains("docker") ||
+                                     name.Contains("clash") || name.Contains("flclash") || name.Contains("mihomo");
 
                     var ipProps = nic.GetIPProperties();
                     foreach (var ua in ipProps.UnicastAddresses)
@@ -386,7 +411,8 @@ namespace YingPiBao
                         if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
                         string ip = ua.Address.ToString();
                         if (ip.StartsWith("127.") || ip.StartsWith("169.254.")) continue;
-                        if (isVirtual) others.Add(ip);
+                        bool isFakeIp = ip.StartsWith("198.18.") || ip.StartsWith("198.19.");
+                        if (isVirtual || isFakeIp) others.Add(ip);
                         else preferred.Add(ip);
                     }
                 }
@@ -473,39 +499,78 @@ namespace YingPiBao
             ips.Sort(StringComparer.Ordinal);
             string ipKey = string.Join(",", ips.ToArray());
 
-            bool needGenerate = !File.Exists(_pfxPath) || _config.cert_ips != ipKey;
+            bool needGenerate =
+                !File.Exists(_rootCaPfxPath) ||
+                !File.Exists(_rootCaCerPath) ||
+                !File.Exists(_pfxPath) ||
+                _config.cert_version < 2 ||
+                _config.cert_ips != ipKey;
+
             if (!needGenerate)
             {
                 try
                 {
                     _tlsCert = new X509Certificate2(_pfxPath, _config.pfx_password, X509KeyStorageFlags.Exportable | X509KeyStorageFlags.PersistKeySet);
-                    if (_tlsCert.NotAfter > DateTime.Now.AddDays(7)) return;
+                    if (_tlsCert.NotAfter > DateTime.Now.AddDays(30))
+                    {
+                        EnsureRootCaInstalledInWindows();
+                        return;
+                    }
                 }
                 catch { }
             }
 
-            // Build SAN list: localhost + all LAN IPv4 addresses
-            var dnsList = new List<string> { "localhost" };
-            var sanParts = new List<string> { "DNS=localhost" };
+            // Build SAN list: localhost, 127.0.0.1, ::1, and all active LAN IPv4 addresses
+            var sanParts = new List<string> { "DNS=localhost", "IPAddress=127.0.0.1", "IPAddress=::1" };
             for (int i = 0; i < ips.Count; i++)
             {
+                if (ips[i] == "127.0.0.1") continue;
                 sanParts.Add("IPAddress=" + ips[i]);
             }
             string sanExpr = string.Join("&", sanParts.ToArray());
-            string pfxEsc = _pfxPath.Replace("'", "''");
+
+            string caPfxEsc = _rootCaPfxPath.Replace("'", "''");
+            string caCerEsc = _rootCaCerPath.Replace("'", "''");
+            string leafPfxEsc = _pfxPath.Replace("'", "''");
             string pwdEsc = _config.pfx_password.Replace("'", "''");
 
             string psCmd =
                 "$ErrorActionPreference='Stop'; " +
                 "$pwd = ConvertTo-SecureString -String '" + pwdEsc + "' -Force -AsPlainText; " +
-                "$cert = New-SelfSignedCertificate -Subject 'CN=YingPiBao Scan Local' " +
-                "-TextExtension @('2.5.29.17={text}" + sanExpr + "') " +
-                "-KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 " +
-                "-CertStoreLocation 'Cert:\\CurrentUser\\My' -NotAfter (Get-Date).AddYears(5) " +
-                "-KeyExportPolicy Exportable -FriendlyName 'YingPiBao LAN Scan TLS'; " +
-                "Export-PfxCertificate -Cert $cert -FilePath '" + pfxEsc + "' -Password $pwd | Out-Null; " +
-                "Remove-Item -Path $cert.PSPath -Force -ErrorAction SilentlyContinue;";
+                "$caPath = '" + caPfxEsc + "'; " +
+                "$cerPath = '" + caCerEsc + "'; " +
+                "$leafPath = '" + leafPfxEsc + "'; " +
+                "$ca = $null; " +
+                "if ((Test-Path $caPath) -and (Test-Path $cerPath)) { " +
+                "  $ca = Import-PfxCertificate -FilePath $caPath -CertStoreLocation 'Cert:\\CurrentUser\\My' -Password $pwd -Exportable; " +
+                "  if ($ca.NotAfter -le (Get-Date).AddDays(90)) { Remove-Item -Path $ca.PSPath -Force -ErrorAction SilentlyContinue; $ca = $null; } " +
+                "} " +
+                "if ($null -eq $ca) { " +
+                "  $ca = New-SelfSignedCertificate -Subject 'CN=YingPiBao Local Root CA' " +
+                "    -FriendlyName 'YingPiBao Local Root CA' " +
+                "    -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 " +
+                "    -KeyUsageProperty All -KeyUsage CertSign,CRLSign,DigitalSignature " +
+                "    -TextExtension @('2.5.29.19={critical}{text}ca=true&pathlength=0') " +
+                "    -CertStoreLocation 'Cert:\\CurrentUser\\My' -NotAfter (Get-Date).AddYears(10) " +
+                "    -KeyExportPolicy Exportable; " +
+                "  Export-Certificate -Cert $ca -FilePath $cerPath -Type CERT | Out-Null; " +
+                "  Export-PfxCertificate -Cert $ca -FilePath $caPath -Password $pwd | Out-Null; " +
+                "} " +
+                "$leaf = New-SelfSignedCertificate -Subject 'CN=YingPiBao Local Server' " +
+                "  -FriendlyName 'YingPiBao Local HTTPS' " +
+                "  -Signer $ca " +
+                "  -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 " +
+                "  -KeyUsage DigitalSignature,KeyEncipherment " +
+                "  -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.1','2.5.29.17={text}" + sanExpr + "') " +
+                "  -CertStoreLocation 'Cert:\\CurrentUser\\My' -NotAfter (Get-Date).AddDays(800) " +
+                "  -KeyExportPolicy Exportable; " +
+                "Export-PfxCertificate -Cert $leaf -FilePath $leafPath -Password $pwd | Out-Null; " +
+                "$thumb = $ca.Thumbprint; " +
+                "Remove-Item -Path $leaf.PSPath -Force -ErrorAction SilentlyContinue; " +
+                "Remove-Item -Path $ca.PSPath -Force -ErrorAction SilentlyContinue; " +
+                "Write-Output $thumb;";
 
+            string caThumb = "";
             var psi = new ProcessStartInfo
             {
                 FileName = "powershell.exe",
@@ -517,20 +582,439 @@ namespace YingPiBao
             };
             using (var proc = Process.Start(psi))
             {
+                string outText = proc.StandardOutput.ReadToEnd();
                 string errText = proc.StandardError.ReadToEnd();
                 proc.WaitForExit(30000);
                 if (proc.ExitCode != 0)
                 {
-                    throw new Exception("生成局域网 HTTPS 证书失败：" + errText);
+                    throw new Exception("生成本地受信任 HTTPS 证书失败：" + errText);
+                }
+                if (!string.IsNullOrEmpty(outText))
+                {
+                    string[] lines = outText.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (lines.Length > 0) caThumb = lines[lines.Length - 1].Trim();
                 }
             }
 
             _tlsCert = new X509Certificate2(_pfxPath, _config.pfx_password, X509KeyStorageFlags.Exportable | X509KeyStorageFlags.PersistKeySet);
             lock (ConfigLock)
             {
+                _config.cert_version = 2;
                 _config.cert_ips = ipKey;
+                if (!string.IsNullOrEmpty(caThumb)) _config.ca_thumbprint = caThumb;
                 SavePairConfigUnlocked();
             }
+
+            EnsureRootCaInstalledInWindows();
+        }
+
+        private static bool IsRootCaInstalledInWindows()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(_rootCaCerPath) || !File.Exists(_rootCaCerPath)) return false;
+                var caCert = new X509Certificate2(_rootCaCerPath);
+                string thumb = (caCert.Thumbprint ?? "").Trim();
+                if (string.IsNullOrEmpty(thumb)) return false;
+
+                using (var store = new X509Store(StoreName.Root, StoreLocation.LocalMachine))
+                {
+                    store.Open(OpenFlags.ReadOnly);
+                    var found = store.Certificates.Find(X509FindType.FindByThumbprint, thumb, false);
+                    return found != null && found.Count > 0;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void EnsureRootCaInstalledInWindows()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(_rootCaCerPath) || !File.Exists(_rootCaCerPath)) return;
+                if (IsRootCaInstalledInWindows()) return;
+
+                var caCert = new X509Certificate2(_rootCaCerPath);
+                using (var store = new X509Store(StoreName.Root, StoreLocation.LocalMachine))
+                {
+                    store.Open(OpenFlags.ReadWrite);
+                    var found = store.Certificates.Find(X509FindType.FindByThumbprint, caCert.Thumbprint, false);
+                    if (found == null || found.Count == 0)
+                    {
+                        store.Add(caCert);
+                        Console.WriteLine("已自动安装本地根证书到系统受信任根证书颁发机构: " + caCert.Thumbprint);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("提示：未能自动安装本地根证书到 LocalMachine\\Root（请以管理员身份运行一次）：" + ex.Message);
+            }
+        }
+
+        public static void StartHttpsProxy(int listenPort, int backendPort)
+        {
+            if (_proxyRunning) return;
+            _proxyListenPort = listenPort;
+            _proxyBackendPort = backendPort;
+            _proxyRunning = true;
+
+            _proxyListenerV4 = new TcpListener(IPAddress.Loopback, listenPort);
+            _proxyListenerV4.Start();
+            _proxyThreadV4 = new Thread(ProxyAcceptLoop);
+            _proxyThreadV4.IsBackground = true;
+            _proxyThreadV4.Start(_proxyListenerV4);
+
+            try
+            {
+                _proxyListenerV6 = new TcpListener(IPAddress.IPv6Loopback, listenPort);
+                _proxyListenerV6.Start();
+                _proxyThreadV6 = new Thread(ProxyAcceptLoop);
+                _proxyThreadV6.IsBackground = true;
+                _proxyThreadV6.Start(_proxyListenerV6);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("提示：IPv6 回环监听 [::1]:" + listenPort + " 未启用: " + ex.Message);
+                _proxyListenerV6 = null;
+            }
+        }
+
+        private static void ProxyAcceptLoop(object state)
+        {
+            var listener = state as TcpListener;
+            if (listener == null) return;
+            while (_proxyRunning)
+            {
+                TcpClient client = null;
+                try
+                {
+                    client = listener.AcceptTcpClient();
+                    ThreadPool.QueueUserWorkItem(HandleProxyClient, client);
+                }
+                catch
+                {
+                    if (!_proxyRunning) break;
+                    try { if (client != null) client.Close(); } catch { }
+                }
+            }
+        }
+
+        private static void HandleProxyClient(object state)
+        {
+            TcpClient client = state as TcpClient;
+            if (client == null) return;
+            try
+            {
+                client.ReceiveTimeout = 180000;
+                client.SendTimeout = 180000;
+                client.NoDelay = true;
+
+                NetworkStream netStream = client.GetStream();
+                int firstByte = ReadSingleByteWithTimeout(netStream, 10000);
+                if (firstByte < 0) return;
+
+                var preStream = new PrefixedStream(netStream, (byte)firstByte);
+                if (firstByte == 0x16)
+                {
+                    using (var ssl = new SslStream(preStream, false))
+                    {
+                        ssl.AuthenticateAsServer(_tlsCert, false, SslProtocols.Tls12, false);
+                        ssl.ReadTimeout = 180000;
+                        ssl.WriteTimeout = 180000;
+                        ProxyOneHttpsRequest(ssl, _proxyBackendPort);
+                    }
+                }
+                else
+                {
+                    HandlePlainHttpOnProxy(preStream, _proxyListenPort);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!(ex is IOException) && !(ex is SocketException))
+                {
+                    Console.Error.WriteLine("HTTPS proxy client error: " + ex.Message);
+                }
+            }
+            finally
+            {
+                try { client.Close(); } catch { }
+            }
+        }
+
+        private static byte[] ReadHeaderBlock(Stream stream, out byte[] leftover)
+        {
+            leftover = new byte[0];
+            var hdrBuf = new MemoryStream();
+            byte[] buf = new byte[4096];
+            int total = 0;
+            while (total < 65536)
+            {
+                int n = stream.Read(buf, 0, Math.Min(buf.Length, 65536 - total));
+                if (n <= 0) return null;
+                hdrBuf.Write(buf, 0, n);
+                total += n;
+
+                byte[] arr = hdrBuf.ToArray();
+                int endIdx = IndexOfBytes(arr, new byte[] { 13, 10, 13, 10 }, Math.Max(0, total - n - 3));
+                if (endIdx >= 0)
+                {
+                    int headerBytesLen = endIdx + 4;
+                    byte[] headerOnly = new byte[headerBytesLen];
+                    Buffer.BlockCopy(arr, 0, headerOnly, 0, headerBytesLen);
+                    int rem = arr.Length - headerBytesLen;
+                    if (rem > 0)
+                    {
+                        leftover = new byte[rem];
+                        Buffer.BlockCopy(arr, headerBytesLen, leftover, 0, rem);
+                    }
+                    return headerOnly;
+                }
+            }
+            return null;
+        }
+
+        private static void HandlePlainHttpOnProxy(Stream stream, int listenPort)
+        {
+            byte[] leftover;
+            byte[] hdrBytes = ReadHeaderBlock(stream, out leftover);
+            if (hdrBytes == null) return;
+
+            string hdrText = Encoding.ASCII.GetString(hdrBytes);
+            string[] lines = hdrText.Split(new string[] { "\r\n" }, StringSplitOptions.None);
+            if (lines.Length == 0 || string.IsNullOrEmpty(lines[0])) return;
+
+            string[] reqLine = lines[0].Split(' ');
+            if (reqLine.Length < 2) return;
+            string method = reqLine[0].Trim().ToUpperInvariant();
+            string rawUrl = reqLine[1].Trim();
+            int qIdx = rawUrl.IndexOf('?');
+            string path = qIdx >= 0 ? rawUrl.Substring(0, qIdx) : rawUrl;
+
+            if (method == "GET" && path == "/ca.cer")
+            {
+                if (!string.IsNullOrEmpty(_rootCaCerPath) && File.Exists(_rootCaCerPath))
+                {
+                    byte[] certBytes = File.ReadAllBytes(_rootCaCerPath);
+                    WriteResponse(stream, 200, "OK", "application/x-x509-ca-cert", certBytes, new string[] {
+                        "Content-Disposition: attachment; filename=\"YingPiBao-Root-CA.cer\"",
+                        "Cache-Control: no-cache"
+                    });
+                }
+                else
+                {
+                    WriteResponse(stream, 404, "Not Found", "text/plain; charset=utf-8", Utf8NoBom.GetBytes("Root CA not found"), null);
+                }
+                return;
+            }
+
+            string host = "localhost:" + listenPort;
+            for (int i = 1; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                if (string.IsNullOrEmpty(line)) break;
+                int colon = line.IndexOf(':');
+                if (colon > 0)
+                {
+                    string k = line.Substring(0, colon).Trim();
+                    if (string.Equals(k, "Host", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string v = line.Substring(colon + 1).Trim();
+                        if (!string.IsNullOrEmpty(v)) host = v;
+                        break;
+                    }
+                }
+            }
+            string httpsUrl = "https://" + host + rawUrl;
+            WriteResponse(stream, 302, "Found", "text/plain; charset=utf-8", Utf8NoBom.GetBytes("Redirecting to " + httpsUrl), new string[] { "Location: " + httpsUrl });
+        }
+
+        private static void ProxyOneHttpsRequest(Stream ssl, int backendPort)
+        {
+            byte[] leftover;
+            byte[] hdrBytes = ReadHeaderBlock(ssl, out leftover);
+            if (hdrBytes == null) return;
+
+            string hdrText = Encoding.ASCII.GetString(hdrBytes);
+            string[] lines = hdrText.Split(new string[] { "\r\n" }, StringSplitOptions.None);
+            if (lines.Length == 0 || string.IsNullOrEmpty(lines[0])) return;
+
+            long contentLength = -1;
+            bool isChunked = false;
+            bool expectContinue = false;
+
+            var sb = new StringBuilder();
+            sb.Append(lines[0]).Append("\r\n");
+
+            for (int i = 1; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                if (string.IsNullOrEmpty(line)) break;
+                int colon = line.IndexOf(':');
+                if (colon <= 0) continue;
+                string name = line.Substring(0, colon).Trim();
+                string val = line.Substring(colon + 1).Trim();
+
+                if (string.Equals(name, "Host", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "Connection", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "Proxy-Connection", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (string.Equals(name, "Expect", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (val.IndexOf("100-continue", StringComparison.OrdinalIgnoreCase) >= 0) expectContinue = true;
+                    continue;
+                }
+                if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase))
+                {
+                    long parsed;
+                    if (long.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed) && parsed >= 0)
+                    {
+                        contentLength = parsed;
+                    }
+                }
+                if (string.Equals(name, "Transfer-Encoding", StringComparison.OrdinalIgnoreCase) &&
+                    val.IndexOf("chunked", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    isChunked = true;
+                }
+
+                sb.Append(name).Append(": ").Append(val).Append("\r\n");
+            }
+
+            sb.Append("Host: 127.0.0.1:").Append(backendPort).Append("\r\n");
+            sb.Append("X-Forwarded-Proto: https\r\n");
+            sb.Append("Connection: close\r\n");
+            sb.Append("\r\n");
+
+            if (expectContinue)
+            {
+                byte[] cont = Encoding.ASCII.GetBytes("HTTP/1.1 100 Continue\r\n\r\n");
+                ssl.Write(cont, 0, cont.Length);
+                ssl.Flush();
+            }
+
+            using (var backend = new TcpClient())
+            {
+                backend.ReceiveTimeout = 180000;
+                backend.SendTimeout = 180000;
+                backend.NoDelay = true;
+                backend.Connect(IPAddress.Loopback, backendPort);
+
+                using (var backStream = backend.GetStream())
+                {
+                    byte[] outHdr = Encoding.ASCII.GetBytes(sb.ToString());
+                    backStream.Write(outHdr, 0, outHdr.Length);
+
+                    if (isChunked)
+                    {
+                        ForwardChunkedBody(ssl, leftover, backStream);
+                    }
+                    else if (contentLength > 0)
+                    {
+                        long remaining = contentLength;
+                        if (leftover != null && leftover.Length > 0)
+                        {
+                            int toWrite = (int)Math.Min(remaining, leftover.Length);
+                            backStream.Write(leftover, 0, toWrite);
+                            remaining -= toWrite;
+                        }
+                        byte[] buf = new byte[32768];
+                        while (remaining > 0)
+                        {
+                            int want = (int)Math.Min(buf.Length, remaining);
+                            int r = ssl.Read(buf, 0, want);
+                            if (r <= 0) break;
+                            backStream.Write(buf, 0, r);
+                            remaining -= r;
+                        }
+                    }
+                    backStream.Flush();
+
+                    byte[] respBuf = new byte[32768];
+                    int n;
+                    while ((n = backStream.Read(respBuf, 0, respBuf.Length)) > 0)
+                    {
+                        ssl.Write(respBuf, 0, n);
+                    }
+                    ssl.Flush();
+                }
+            }
+        }
+
+        private static void ForwardChunkedBody(Stream src, byte[] leftover, Stream dst)
+        {
+            var mem = new BufferedReadStream(src, leftover);
+            while (true)
+            {
+                string sizeLine = ReadAsciiLine(mem);
+                if (sizeLine == null) break;
+                byte[] sizeLineBytes = Encoding.ASCII.GetBytes(sizeLine + "\r\n");
+                dst.Write(sizeLineBytes, 0, sizeLineBytes.Length);
+
+                string sizeToken = sizeLine;
+                int semi = sizeToken.IndexOf(';');
+                if (semi >= 0) sizeToken = sizeToken.Substring(0, semi);
+                int chunkSize;
+                if (!int.TryParse(sizeToken.Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out chunkSize) || chunkSize < 0)
+                {
+                    break;
+                }
+                if (chunkSize == 0)
+                {
+                    // Forward optional trailers until empty line
+                    while (true)
+                    {
+                        string trailer = ReadAsciiLine(mem);
+                        if (trailer == null) break;
+                        byte[] tb = Encoding.ASCII.GetBytes(trailer + "\r\n");
+                        dst.Write(tb, 0, tb.Length);
+                        if (trailer.Length == 0) break;
+                    }
+                    break;
+                }
+
+                byte[] buf = new byte[32768];
+                int rem = chunkSize;
+                while (rem > 0)
+                {
+                    int r = mem.Read(buf, 0, Math.Min(buf.Length, rem));
+                    if (r <= 0) return;
+                    dst.Write(buf, 0, r);
+                    rem -= r;
+                }
+                string crlf = ReadAsciiLine(mem);
+                if (crlf == null) break;
+                dst.Write(new byte[] { 13, 10 }, 0, 2);
+            }
+        }
+
+        private static string ReadAsciiLine(Stream s)
+        {
+            var ms = new MemoryStream();
+            byte[] one = new byte[1];
+            int count = 0;
+            while (count < 8192)
+            {
+                int r = s.Read(one, 0, 1);
+                if (r <= 0) return ms.Length > 0 ? Encoding.ASCII.GetString(ms.ToArray()) : null;
+                byte b = one[0];
+                count++;
+                if (b == 10)
+                {
+                    byte[] arr = ms.ToArray();
+                    int len = arr.Length;
+                    if (len > 0 && arr[len - 1] == 13) len--;
+                    return Encoding.ASCII.GetString(arr, 0, len);
+                }
+                ms.WriteByte(b);
+            }
+            return Encoding.ASCII.GetString(ms.ToArray());
         }
 
         private static void AcceptLoop()
@@ -611,7 +1095,7 @@ namespace YingPiBao
             RawHttpRequest req = ReadHttpRequest(stream, isHttps);
             if (req == null) return;
 
-            if (!isHttps && req.Path != "/health")
+            if (!isHttps && req.Path != "/health" && req.Path != "/ca.cer")
             {
                 string host = req.Headers.ContainsKey("Host") ? req.Headers["Host"] : (GetPrimaryLanIp() + ":" + ScanPort);
                 string httpsUrl = "https://" + host + req.RawUrl;
@@ -637,6 +1121,22 @@ namespace YingPiBao
             if (method == "GET" && path == "/health")
             {
                 SendJson(write, 200, "{\"ok\":true,\"port\":" + ScanPort + "}");
+                return;
+            }
+            if (method == "GET" && path == "/ca.cer")
+            {
+                if (!string.IsNullOrEmpty(_rootCaCerPath) && File.Exists(_rootCaCerPath))
+                {
+                    byte[] certBytes = File.ReadAllBytes(_rootCaCerPath);
+                    write(200, "OK", "application/x-x509-ca-cert", certBytes, new string[] {
+                        "Content-Disposition: attachment; filename=\"YingPiBao-Root-CA.cer\"",
+                        "Cache-Control: no-cache"
+                    });
+                }
+                else
+                {
+                    write(404, "Not Found", "text/plain; charset=utf-8", Utf8NoBom.GetBytes("Root CA not found"), null);
+                }
                 return;
             }
             if (method == "GET" && path == "/icon.png")
@@ -1487,6 +1987,42 @@ namespace YingPiBao
                     buffer[offset] = _prefix;
                     _hasPrefix = false;
                     return 1;
+                }
+                return _inner.Read(buffer, offset, count);
+            }
+        }
+
+        private class BufferedReadStream : Stream
+        {
+            private readonly Stream _inner;
+            private readonly byte[] _prefix;
+            private int _pos;
+
+            public BufferedReadStream(Stream inner, byte[] prefix)
+            {
+                _inner = inner;
+                _prefix = prefix ?? new byte[0];
+                _pos = 0;
+            }
+
+            public override bool CanRead { get { return true; } }
+            public override bool CanSeek { get { return false; } }
+            public override bool CanWrite { get { return false; } }
+            public override long Length { get { throw new NotSupportedException(); } }
+            public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+            public override void SetLength(long value) { throw new NotSupportedException(); }
+            public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                if (_pos < _prefix.Length && count > 0)
+                {
+                    int n = Math.Min(count, _prefix.Length - _pos);
+                    Buffer.BlockCopy(_prefix, _pos, buffer, offset, n);
+                    _pos += n;
+                    return n;
                 }
                 return _inner.Read(buffer, offset, count);
             }
