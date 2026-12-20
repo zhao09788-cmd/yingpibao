@@ -147,6 +147,7 @@ namespace YingPiBao
             EnsureSettingsFile();
             EnsureDashboardData();
             GradingManager.Initialize(_dataDir);
+            AnalyticsEngine.Initialize(_dataDir);
             ScanServer.InitializeAndStart(_secretsDir, _webDir);
 
             var listener = new HttpListener();
@@ -306,206 +307,8 @@ namespace YingPiBao
         {
             lock (DataLock)
             {
-                if (File.Exists(_dashboardPath))
-                {
-                    return;
-                }
-
-                string seedJson = @"{
-  ""teacher_name"": ""老师"",
-  ""classes"": [
-    { ""id"": ""c1"", ""name"": ""六(1)班"", ""short"": ""一班"", ""count"": 40 },
-    { ""id"": ""c2"", ""name"": ""六(2)班"", ""short"": ""二班"", ""count"": 40 },
-    { ""id"": ""c3"", ""name"": ""六(3)班"", ""short"": ""三班"", ""count"": 40 }
-  ],
-  ""pending_papers"": [
-    {
-      ""id"": ""p1"",
-      ""title"": ""Unit 4 随堂小测"",
-      ""class_name"": ""六(2)班"",
-      ""type"": ""小测"",
-      ""date"": ""2026-12-18"",
-      ""graded"": 15,
-      ""total"": 40,
-      ""note"": ""客观选择题已预留自动识别接口，剩余主观拼写与阅读题待复核。""
-    },
-    {
-      ""id"": ""p2"",
-      ""title"": ""Unit 4 随堂小测"",
-      ""class_name"": ""六(3)班"",
-      ""type"": ""小测"",
-      ""date"": ""2026-12-18"",
-      ""graded"": 10,
-      ""total"": 40,
-      ""note"": ""二班批改完成后可直接沿用同一评分细则批量处理三班试卷。""
-    },
-    {
-      ""id"": ""p3"",
-      ""title"": ""期中错题补测卷"",
-      ""class_name"": ""六(1)班"",
-      ""type"": ""补测"",
-      ""date"": ""2026-12-16"",
-      ""graded"": 25,
-      ""total"": 40,
-      ""note"": ""重点核对动词过去式不规则变化及短文填空拼写准确性。""
-    }
-  ],
-  ""recent_work"": [
-    {
-      ""id"": ""w1"",
-      ""status"": ""done"",
-      ""title"": ""完成六(1)班 Unit 4 随堂小测批改"",
-      ""meta"": ""六(1)班 · 40份 · 平均 86.4分"",
-      ""time"": ""2小时前""
-    },
-    {
-      ""id"": ""w2"",
-      ""status"": ""export"",
-      ""title"": ""生成 12月第一次月考 班级对比分析"",
-      ""meta"": ""全部班级 · 120人"",
-      ""time"": ""昨天 17:40""
-    },
-    {
-      ""id"": ""w3"",
-      ""status"": ""done"",
-      ""title"": ""整理 Unit 4 听力与阅读重点词句试卷"",
-      ""meta"": ""六年级英语 · 试题整理"",
-      ""time"": ""12月17日""
-    },
-    {
-      ""id"": ""w4"",
-      ""status"": ""pending"",
-      ""title"": ""回收六(2)班与六(3)班随堂小测答题卡"",
-      ""meta"": ""待批 55份"",
-      ""time"": ""12月16日""
-    }
-  ],
-  ""recent_exams"": [
-    {
-      ""id"": ""e1"",
-      ""title"": ""Unit 4 随堂小测"",
-      ""type"": ""小测"",
-      ""date"": ""2026-12-18"",
-      ""status"": ""批改中"",
-      ""avg"": 85.6,
-      ""pass_rate"": 95.0,
-      ""excellent_rate"": 47.5,
-      ""classes"": [
-        { ""class_name"": ""六(1)班"", ""graded"": 40, ""total"": 40, ""avg"": 86.4, ""pass_rate"": 95.0, ""excellent_rate"": 50.0 },
-        { ""class_name"": ""六(2)班"", ""graded"": 15, ""total"": 40, ""avg"": 84.8, ""pass_rate"": 95.0, ""excellent_rate"": 45.0 },
-        { ""class_name"": ""六(3)班"", ""graded"": 10, ""total"": 40, ""avg"": 85.5, ""pass_rate"": 95.0, ""excellent_rate"": 47.5 }
-      ]
-    },
-    {
-      ""id"": ""e2"",
-      ""title"": ""12月第一次月考"",
-      ""type"": ""月考"",
-      ""date"": ""2026-12-08"",
-      ""status"": ""已完成"",
-      ""avg"": 86.9,
-      ""pass_rate"": 95.8,
-      ""excellent_rate"": 50.0,
-      ""classes"": [
-        { ""class_name"": ""六(1)班"", ""graded"": 40, ""total"": 40, ""avg"": 87.8, ""pass_rate"": 97.5, ""excellent_rate"": 52.5 },
-        { ""class_name"": ""六(2)班"", ""graded"": 40, ""total"": 40, ""avg"": 85.9, ""pass_rate"": 95.0, ""excellent_rate"": 47.5 },
-        { ""class_name"": ""六(3)班"", ""graded"": 40, ""total"": 40, ""avg"": 87.0, ""pass_rate"": 95.0, ""excellent_rate"": 50.0 }
-      ]
-    },
-    {
-      ""id"": ""e3"",
-      ""title"": ""六年级上册期中测试"",
-      ""type"": ""期中"",
-      ""date"": ""2026-11-18"",
-      ""status"": ""已完成"",
-      ""avg"": 84.8,
-      ""pass_rate"": 94.2,
-      ""excellent_rate"": 45.0,
-      ""classes"": [
-        { ""class_name"": ""六(1)班"", ""graded"": 40, ""total"": 40, ""avg"": 85.6, ""pass_rate"": 95.0, ""excellent_rate"": 47.5 },
-        { ""class_name"": ""六(2)班"", ""graded"": 40, ""total"": 40, ""avg"": 83.7, ""pass_rate"": 92.5, ""excellent_rate"": 40.0 },
-        { ""class_name"": ""六(3)班"", ""graded"": 40, ""total"": 40, ""avg"": 85.1, ""pass_rate"": 95.0, ""excellent_rate"": 47.5 }
-      ]
-    },
-    {
-      ""id"": ""e4"",
-      ""title"": ""Unit 2 单元小测"",
-      ""type"": ""小测"",
-      ""date"": ""2026-10-26"",
-      ""status"": ""已完成"",
-      ""avg"": 82.6,
-      ""pass_rate"": 92.5,
-      ""excellent_rate"": 40.0,
-      ""classes"": [
-        { ""class_name"": ""六(1)班"", ""graded"": 40, ""total"": 40, ""avg"": 83.4, ""pass_rate"": 95.0, ""excellent_rate"": 42.5 },
-        { ""class_name"": ""六(2)班"", ""graded"": 40, ""total"": 40, ""avg"": 81.8, ""pass_rate"": 90.0, ""excellent_rate"": 37.5 },
-        { ""class_name"": ""六(3)班"", ""graded"": 40, ""total"": 40, ""avg"": 82.6, ""pass_rate"": 92.5, ""excellent_rate"": 40.0 }
-      ]
-    }
-  ],
-  ""analytics"": {
-    ""all"": {
-      ""label"": ""全部班级"",
-      ""avg"": 86.2,
-      ""excellent_rate"": 50.0,
-      ""pass_rate"": 95.0,
-      ""trend_labels"": [""Unit 2"", ""期中测试"", ""12月月考"", ""Unit 4""],
-      ""trend_values"": [82.6, 84.8, 86.9, 85.6],
-      ""distribution"": [
-        { ""label"": ""90-100 优秀"", ""pct"": 50, ""count"": 60, ""color"": ""#1E7B6D"" },
-        { ""label"": ""80-89 良好"", ""pct"": 30, ""count"": 36, ""color"": ""#5CA397"" },
-        { ""label"": ""60-79 及格"", ""pct"": 15, ""count"": 18, ""color"": ""#D9A441"" },
-        { ""label"": ""60以下 待提升"", ""pct"": 5, ""count"": 6, ""color"": ""#D95845"" }
-      ],
-      ""focus_note"": ""薄弱点提醒：一般过去时不规则动词拼写、阅读细节推断题失分较集中，建议下节课集中讲评。""
-    },
-    ""c1"": {
-      ""label"": ""六(1)班"",
-      ""avg"": 87.2,
-      ""excellent_rate"": 50.0,
-      ""pass_rate"": 95.0,
-      ""trend_labels"": [""Unit 2"", ""期中测试"", ""12月月考"", ""Unit 4""],
-      ""trend_values"": [83.4, 85.6, 87.8, 86.4],
-      ""distribution"": [
-        { ""label"": ""90-100 优秀"", ""pct"": 50, ""count"": 20, ""color"": ""#1E7B6D"" },
-        { ""label"": ""80-89 良好"", ""pct"": 30, ""count"": 12, ""color"": ""#5CA397"" },
-        { ""label"": ""60-79 及格"", ""pct"": 15, ""count"": 6, ""color"": ""#D9A441"" },
-        { ""label"": ""60以下 待提升"", ""pct"": 5, ""count"": 2, ""color"": ""#D95845"" }
-      ],
-      ""focus_note"": ""一班整体领先，书写规范性较好，可重点加强小作文句式多样性。""
-    },
-    ""c2"": {
-      ""label"": ""六(2)班"",
-      ""avg"": 85.1,
-      ""excellent_rate"": 50.0,
-      ""pass_rate"": 95.0,
-      ""trend_labels"": [""Unit 2"", ""期中测试"", ""12月月考"", ""Unit 4""],
-      ""trend_values"": [81.8, 83.7, 85.9, 84.8],
-      ""distribution"": [
-        { ""label"": ""90-100 优秀"", ""pct"": 50, ""count"": 20, ""color"": ""#1E7B6D"" },
-        { ""label"": ""80-89 良好"", ""pct"": 30, ""count"": 12, ""color"": ""#5CA397"" },
-        { ""label"": ""60-79 及格"", ""pct"": 15, ""count"": 6, ""color"": ""#D9A441"" },
-        { ""label"": ""60以下 待提升"", ""pct"": 5, ""count"": 2, ""color"": ""#D95845"" }
-      ],
-      ""focus_note"": ""二班进步明显，但听力填词拼写失分略高，建议加强高频词汇听写巩固。""
-    },
-    ""c3"": {
-      ""label"": ""六(3)班"",
-      ""avg"": 86.3,
-      ""excellent_rate"": 50.0,
-      ""pass_rate"": 95.0,
-      ""trend_labels"": [""Unit 2"", ""期中测试"", ""12月月考"", ""Unit 4""],
-      ""trend_values"": [82.6, 85.1, 87.0, 85.5],
-      ""distribution"": [
-        { ""label"": ""90-100 优秀"", ""pct"": 50, ""count"": 20, ""color"": ""#1E7B6D"" },
-        { ""label"": ""80-89 良好"", ""pct"": 30, ""count"": 12, ""color"": ""#5CA397"" },
-        { ""label"": ""60-79 及格"", ""pct"": 15, ""count"": 6, ""color"": ""#D9A441"" },
-        { ""label"": ""60以下 待提升"", ""pct"": 5, ""count"": 2, ""color"": ""#D95845"" }
-      ],
-      ""focus_note"": ""三班中坚分数段稳定，重点关注基础薄弱同学的单词过关与补测。""
-    }
-  }
-}";
-                WriteAllTextAtomic(_dashboardPath, seedJson);
+                if (File.Exists(_dashboardPath)) return;
+                WriteAllTextAtomic(_dashboardPath, "{\"teacher_name\":\"老师\"}");
             }
         }
 
@@ -894,7 +697,23 @@ namespace YingPiBao
                 }
                 else if (method == "GET" && path == "/analytics")
                 {
-                    HandleSubpageGet(request, response, path);
+                    HandleWebPageGet(request, response, "analytics.html");
+                }
+                else if (method == "GET" && path == "/api/analytics/overview")
+                {
+                    HandleAnalyticsOverviewGet(request, response);
+                }
+                else if (method == "GET" && path == "/api/analytics/exam")
+                {
+                    HandleAnalyticsExamGet(request, response);
+                }
+                else if (method == "GET" && path == "/api/analytics/student")
+                {
+                    HandleAnalyticsStudentGet(request, response);
+                }
+                else if (method == "POST" && path == "/api/analytics/student-ai")
+                {
+                    HandleAnalyticsStudentAiPost(request, response);
                 }
                 else if (method == "GET" && path == "/login")
                 {
@@ -981,55 +800,19 @@ namespace YingPiBao
                 return;
             }
 
-            string rawJson;
+            string teacherName;
             List<ClassRecord> realClasses;
             List<ExamRecord> realExams;
             lock (DataLock)
             {
                 EnsureDashboardData();
-                rawJson = File.ReadAllText(_dashboardPath, Utf8NoBom);
+                teacherName = GetTeacherNameFromDashboardUnlocked();
                 realClasses = LoadClassesUnlocked();
                 realExams = LoadExamsUnlocked();
             }
 
-            var payload = Json.Deserialize<Dictionary<string, object>>(rawJson) ?? new Dictionary<string, object>();
-            payload["username"] = username;
-            if (realClasses.Count > 0)
-            {
-                var summaryList = new List<Dictionary<string, object>>();
-                for (int i = 0; i < realClasses.Count; i++)
-                {
-                    var c = realClasses[i];
-                    var item = new Dictionary<string, object>();
-                    item["id"] = c.id;
-                    item["name"] = c.name;
-                    item["short"] = c.short_name;
-                    item["count"] = c.students != null ? c.students.Count : 0;
-                    summaryList.Add(item);
-                }
-                payload["classes"] = summaryList;
-            }
-            if (realExams.Count > 0)
-            {
-                var examList = new List<Dictionary<string, object>>();
-                int take = Math.Min(4, realExams.Count);
-                for (int i = 0; i < take; i++)
-                {
-                    var ex = realExams[i];
-                    var item = new Dictionary<string, object>();
-                    item["id"] = ex.id;
-                    item["title"] = ex.title;
-                    item["type"] = ex.exam_type;
-                    item["date"] = ex.date;
-                    item["status"] = "已制卡";
-                    item["avg"] = ex.total_score;
-                    item["pass_rate"] = 0;
-                    item["excellent_rate"] = 0;
-                    item["classes"] = new List<object>();
-                    examList.Add(item);
-                }
-                payload["recent_exams"] = examList;
-            }
+            List<StudentGradeRecord> allRecords = GradingManager.ListRecords("", "");
+            var payload = AnalyticsEngine.BuildRealDashboard(username, teacherName, realClasses, realExams, allRecords);
             SendJson(response, 200, Json.Serialize(payload));
         }
 
@@ -1227,10 +1010,12 @@ namespace YingPiBao
             }
 
             List<ExamRecord> exams;
+            List<ClassRecord> classes;
             AppSettings s;
             lock (DataLock)
             {
                 exams = LoadExamsUnlocked();
+                classes = LoadClassesUnlocked();
                 s = LoadSettingsUnlocked();
             }
 
@@ -1238,6 +1023,7 @@ namespace YingPiBao
             resp["ok"] = true;
             resp["username"] = username;
             resp["exams"] = exams;
+            resp["classes"] = classes;
             resp["has_api_key"] = !string.IsNullOrWhiteSpace(s.api_key);
             resp["model"] = s.model;
             SendJson(response, 200, Json.Serialize(resp));
@@ -1439,6 +1225,7 @@ namespace YingPiBao
             lock (DataLock)
             {
                 var exams = LoadExamsUnlocked();
+                var classes = LoadClassesUnlocked();
                 ExamRecord existing = null;
                 if (!string.IsNullOrWhiteSpace(req.id))
                 {
@@ -1448,11 +1235,58 @@ namespace YingPiBao
                     }
                 }
 
+                // Resolve & validate mandatory grade & class bindings (allow existing legacy exams to keep old values when editing sheet layout)
+                int targetGrade = req.grade;
+                List<string> rawClassIds = req.class_ids ?? new List<string>();
+                if (existing != null)
+                {
+                    if (targetGrade < 1 || targetGrade > 9) targetGrade = existing.grade;
+                    if (rawClassIds.Count == 0 && existing.class_ids != null && existing.class_ids.Count > 0)
+                        rawClassIds = existing.class_ids;
+                }
+                else
+                {
+                    if (targetGrade < 1 || targetGrade > 9)
+                    {
+                        SendJson(response, 400, "{\"ok\":false,\"error\":\"请选择测验年级（1-9年级）\"}");
+                        return;
+                    }
+                    if (rawClassIds.Count == 0)
+                    {
+                        SendJson(response, 400, "{\"ok\":false,\"error\":\"请至少选择一个关联班级\"}");
+                        return;
+                    }
+                }
+
+                var validIds = new List<string>();
+                var validNames = new List<string>();
+                for (int i = 0; i < rawClassIds.Count; i++)
+                {
+                    string cid = (rawClassIds[i] ?? "").Trim();
+                    if (cid.Length == 0 || validIds.Contains(cid)) continue;
+                    for (int k = 0; k < classes.Count; k++)
+                    {
+                        if (classes[k].id == cid)
+                        {
+                            validIds.Add(classes[k].id);
+                            validNames.Add(classes[k].name);
+                            break;
+                        }
+                    }
+                }
+                if (existing == null && validIds.Count == 0)
+                {
+                    SendJson(response, 400, "{\"ok\":false,\"error\":\"所选班级不存在，请先在「班级」页面创建班级\"}");
+                    return;
+                }
+
                 if (existing != null)
                 {
                     existing.title = req.title.Trim();
                     existing.sheet_title = req.sheet_title == null ? existing.sheet_title : req.sheet_title.Trim();
                     existing.exam_type = string.IsNullOrWhiteSpace(req.exam_type) ? existing.exam_type : req.exam_type.Trim();
+                    if (targetGrade >= 1 && targetGrade <= 9) existing.grade = targetGrade;
+                    if (validIds.Count > 0) { existing.class_ids = validIds; existing.class_names = validNames; }
                     existing.date = string.IsNullOrWhiteSpace(req.date) ? existing.date : req.date.Trim();
                     if (req.paper_text != null) existing.paper_text = req.paper_text;
                     existing.sections = cleanSections;
@@ -1468,6 +1302,9 @@ namespace YingPiBao
                         title = req.title.Trim(),
                         sheet_title = req.sheet_title == null ? "" : req.sheet_title.Trim(),
                         exam_type = string.IsNullOrWhiteSpace(req.exam_type) ? "小测" : req.exam_type.Trim(),
+                        grade = targetGrade,
+                        class_ids = validIds,
+                        class_names = validNames,
                         date = string.IsNullOrWhiteSpace(req.date) ? DateTime.Now.ToString("yyyy-MM-dd") : req.date.Trim(),
                         created_at = DateTime.UtcNow.ToString("o"),
                         total_score = Math.Round(totalScore, 2),
@@ -1808,6 +1645,113 @@ namespace YingPiBao
                 return;
             }
             SendJson(response, 200, Json.Serialize(ScanServer.GetConnectInfo()));
+        }
+
+        private static void HandleAnalyticsOverviewGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+            int grade = 0;
+            int.TryParse(request.QueryString["grade"] ?? "0", out grade);
+            List<ClassRecord> classes;
+            List<ExamRecord> exams;
+            lock (DataLock)
+            {
+                classes = LoadClassesUnlocked();
+                exams = LoadExamsUnlocked();
+            }
+            var records = GradingManager.ListRecords("", "");
+            var resp = AnalyticsEngine.BuildOverview(classes, exams, records, grade);
+            resp["username"] = username;
+            SendJson(response, 200, Json.Serialize(resp));
+        }
+
+        private static void HandleAnalyticsExamGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+            string examId = request.QueryString["id"] ?? "";
+            List<ClassRecord> classes;
+            List<ExamRecord> exams;
+            lock (DataLock)
+            {
+                classes = LoadClassesUnlocked();
+                exams = LoadExamsUnlocked();
+            }
+            var records = GradingManager.ListRecords("", "");
+            var resp = AnalyticsEngine.BuildExamDetail(examId, classes, exams, records);
+            SendJson(response, 200, Json.Serialize(resp));
+        }
+
+        private static void HandleAnalyticsStudentGet(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+            string examId = request.QueryString["exam_id"] ?? "";
+            string recordId = request.QueryString["record_id"] ?? "";
+            List<ClassRecord> classes;
+            List<ExamRecord> exams;
+            lock (DataLock)
+            {
+                classes = LoadClassesUnlocked();
+                exams = LoadExamsUnlocked();
+            }
+            var records = GradingManager.ListRecords("", "");
+            var resp = AnalyticsEngine.BuildStudentReport(examId, recordId, classes, exams, records);
+            SendJson(response, 200, Json.Serialize(resp));
+        }
+
+        private static void HandleAnalyticsStudentAiPost(HttpListenerRequest request, HttpListenerResponse response)
+        {
+            string username = GetAuthenticatedUsername(request);
+            if (username == null)
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"未登录\"}");
+                return;
+            }
+            byte[] bodyBytes;
+            bool tooLarge;
+            if (!TryReadBody(request, out bodyBytes, out tooLarge))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"请求无效\"}");
+                return;
+            }
+            Dictionary<string, object> body = null;
+            try { body = Json.Deserialize<Dictionary<string, object>>(Utf8NoBom.GetString(bodyBytes)); } catch { }
+            string examId = (body != null && body.ContainsKey("exam_id")) ? Convert.ToString(body["exam_id"]).Trim() : "";
+            string recordId = (body != null && body.ContainsKey("record_id")) ? Convert.ToString(body["record_id"]).Trim() : "";
+            bool refresh = body != null && body.ContainsKey("refresh") && Convert.ToBoolean(body["refresh"]);
+
+            AppSettings settings;
+            List<ClassRecord> classes;
+            List<ExamRecord> exams;
+            lock (DataLock)
+            {
+                settings = LoadSettingsUnlocked();
+                classes = LoadClassesUnlocked();
+                exams = LoadExamsUnlocked();
+            }
+            var records = GradingManager.ListRecords("", "");
+            string err;
+            string text = AnalyticsEngine.GetOrGenerateStudentAiAnalysis(settings, examId, recordId, refresh, classes, exams, records, out err);
+            if (string.IsNullOrEmpty(text))
+            {
+                SendJson(response, 200, Json.Serialize(new Dictionary<string, object> { { "ok", false }, { "error", err ?? "生成失败" } }));
+                return;
+            }
+            SendJson(response, 200, Json.Serialize(new Dictionary<string, object> { { "ok", true }, { "ai_analysis", text } }));
         }
 
         private static void HandleScanQrGet(HttpListenerRequest request, HttpListenerResponse response)
@@ -2297,7 +2241,7 @@ namespace YingPiBao
                 "<title>英批宝 - " + HtmlEncode(title) + "</title>" +
                 "<link rel=\"icon\" href=\"/favicon.ico\" />" +
                 "<link rel=\"icon\" type=\"image/png\" href=\"/icon.png\" />" +
-                "<link rel=\"stylesheet\" href=\"/static/style.css?v=9\" />" +
+                "<link rel=\"stylesheet\" href=\"/static/style.css?v=10\" />" +
                 "</head><body>" +
                 "<header class=\"topbar\"><div class=\"topbar-inner\">" +
                 "<a class=\"brand\" href=\"/\"><img src=\"/icon.png\" alt=\"英批宝图标\" /><span class=\"brand-name\">英批宝</span></a>" +

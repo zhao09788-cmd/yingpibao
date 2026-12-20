@@ -6,7 +6,7 @@
   <title>英批宝 - 首页</title>
   <link rel="icon" href="/favicon.ico" />
   <link rel="icon" type="image/png" href="/icon.png" />
-  <link rel="stylesheet" href="/static/style.css?v=9" />
+  <link rel="stylesheet" href="/static/style.css?v=10" />
 </head>
 <body>
   <header class="topbar">
@@ -42,12 +42,11 @@
         <h1 class="hero-title" id="greeting-text">老师，你好</h1>
         <div class="hero-meta">
           <span id="today-date"></span>
-          <span class="class-summary-pill" id="class-summary">六年级英语</span>
+          <span class="class-summary-pill" id="class-summary">英语教学</span>
         </div>
       </div>
       <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
         <button type="button" class="btn-primary btn-sm" id="btn-open-scan-pair" style="padding:8px 14px;">手机扫码批改（7666）</button>
-        <span class="demo-hint">当前展示本地示例数据，批改功能接入后自动同步</span>
       </div>
     </section>
 
@@ -101,11 +100,9 @@
             <h2 class="card-title">学情</h2>
             <span class="card-subtitle">学生成绩情况</span>
           </div>
-          <div class="seg-tabs" id="class-tabs" role="tablist" aria-label="班级筛选">
-            <button type="button" class="seg-tab active" data-key="all">全部</button>
-            <button type="button" class="seg-tab" data-key="c1">一班</button>
-            <button type="button" class="seg-tab" data-key="c2">二班</button>
-            <button type="button" class="seg-tab" data-key="c3">三班</button>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <div class="seg-tabs" id="class-tabs" role="tablist" aria-label="班级筛选"></div>
+            <a class="badge badge-teal" href="/analytics">完整学情 →</a>
           </div>
         </div>
 
@@ -238,15 +235,7 @@
         var buttons = container.querySelectorAll("[data-pending-idx]");
         for (var j = 0; j < buttons.length; j++) {
           buttons[j].addEventListener("click", function () {
-            var idx = parseInt(this.getAttribute("data-pending-idx"), 10);
-            var item = items[idx];
-            var rem = Math.max(0, item.total - item.graded);
-            openModal(
-              item.class_name + " · " + item.title,
-              "<p style='margin:0 0 10px 0;'>类型：" + escapeHtml(item.type) + "　日期：" + escapeHtml(item.date) + "</p>" +
-              "<p style='margin:0 0 10px 0;'>当前进度：已批 <strong>" + item.graded + "</strong> / " + item.total + " 份（待批 <strong>" + rem + "</strong> 份）</p>" +
-              "<div class='focus-note'>" + escapeHtml(item.note || "自动批改工作台开发中，下一步接入试卷上传与智能阅卷。") + "</div>"
-            );
+            document.getElementById("btn-open-scan-pair").click();
           });
         }
       }
@@ -270,6 +259,11 @@
                 '</div>' +
               '</div>' +
             '</div>';
+        }
+        if (!items.length) {
+          container.innerHTML = '<div class="loading-text">暂无最近工作记录。</div>';
+          document.getElementById("work-count-badge").textContent = "0 条";
+          return;
         }
         container.innerHTML = html;
         document.getElementById("work-count-badge").textContent = "近 " + items.length + " 条";
@@ -305,6 +299,10 @@
               '</div>' +
             '</button>';
         }
+        if (!shown.length) {
+          container.innerHTML = '<div class="loading-text">暂无测验记录，点击右上角「测验」即可新建。</div>';
+          return;
+        }
         container.innerHTML = html;
 
         var rows = container.querySelectorAll("[data-exam-idx]");
@@ -312,27 +310,7 @@
           rows[j].addEventListener("click", function () {
             var idx = parseInt(this.getAttribute("data-exam-idx"), 10);
             var ex = shown[idx];
-            var trs = "";
-            var clsList = ex.classes || [];
-            for (var k = 0; k < clsList.length; k++) {
-              var c = clsList[k];
-              trs +=
-                "<tr>" +
-                  "<td><strong>" + escapeHtml(c.class_name) + "</strong></td>" +
-                  "<td>" + c.graded + "/" + c.total + "</td>" +
-                  "<td>" + Number(c.avg).toFixed(1) + "</td>" +
-                  "<td>" + Number(c.excellent_rate).toFixed(1) + "%</td>" +
-                  "<td>" + Number(c.pass_rate).toFixed(1) + "%</td>" +
-                "</tr>";
-            }
-            openModal(
-              ex.title + "（三班对比）",
-              "<p style='margin:0 0 8px 0;'>" + escapeHtml(ex.type) + " · " + escapeHtml(ex.date) + " · " + escapeHtml(ex.status) + "</p>" +
-              "<table class='modal-table'>" +
-                "<thead><tr><th>班级</th><th>已批</th><th>平均分</th><th>优秀率</th><th>及格率</th></tr></thead>" +
-                "<tbody>" + trs + "</tbody>" +
-              "</table>"
-            );
+            window.location.href = "/analytics?exam=" + encodeURIComponent(ex.id);
           });
         }
       }
@@ -414,13 +392,22 @@
         document.getElementById("dist-legend").innerHTML = legHtml;
       }
 
-      var tabs = document.querySelectorAll("#class-tabs .seg-tab");
-      for (var i = 0; i < tabs.length; i++) {
-        tabs[i].addEventListener("click", function () {
-          for (var j = 0; j < tabs.length; j++) tabs[j].classList.remove("active");
-          this.classList.add("active");
-          renderAnalytics(this.getAttribute("data-key"));
-        });
+      function renderClassTabs(classes) {
+        var el = document.getElementById("class-tabs");
+        var html = '<button type="button" class="seg-tab active" data-key="all">全部</button>';
+        for (var i = 0; i < (classes || []).length && i < 4; i++) {
+          var c = classes[i];
+          html += '<button type="button" class="seg-tab" data-key="' + escapeHtml(c.id) + '">' + escapeHtml(c.short || c.name) + '</button>';
+        }
+        el.innerHTML = html;
+        var tabs = el.querySelectorAll(".seg-tab");
+        for (var k = 0; k < tabs.length; k++) {
+          tabs[k].addEventListener("click", function () {
+            for (var j = 0; j < tabs.length; j++) tabs[j].classList.remove("active");
+            this.classList.add("active");
+            renderAnalytics(this.getAttribute("data-key"));
+          });
+        }
       }
 
       updateGreeting();
@@ -452,8 +439,11 @@
               total += data.classes[c].count;
               segs.push(data.classes[c].short + data.classes[c].count + "人");
             }
-            document.getElementById("class-summary").textContent = "六年级英语 · " + segs.join(" · ") + " · 共" + total + "人";
+            document.getElementById("class-summary").textContent = segs.join(" · ") + " · 共" + total + "人";
+          } else {
+            document.getElementById("class-summary").textContent = "尚未添加班级，点击「班级」开始录入花名册";
           }
+          renderClassTabs(data.classes || []);
           renderPending(data.pending_papers || []);
           renderRecentWork(data.recent_work || []);
           renderRecentExams(data.recent_exams || []);

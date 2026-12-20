@@ -6,7 +6,7 @@
   <title>英批宝 - 测验</title>
   <link rel="icon" href="/favicon.ico" />
   <link rel="icon" type="image/png" href="/icon.png" />
-  <link rel="stylesheet" href="/static/style.css?v=9" />
+  <link rel="stylesheet" href="/static/style.css?v=10" />
 </head>
 <body>
   <header class="topbar">
@@ -86,7 +86,7 @@
 
         <div class="form-grid-2">
           <div class="form-field">
-            <label for="exam-title">考试名称</label>
+            <label for="exam-title">考试名称（必填）</label>
             <input type="text" class="form-input" id="exam-title" placeholder="例如：六年级英语 Unit 4 随堂小测" />
           </div>
           <div class="form-field">
@@ -97,6 +97,30 @@
               <option value="期中">期中</option>
               <option value="期末">期末</option>
             </select>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label for="exam-grade">年级（必填）</label>
+            <select class="form-select" id="exam-grade">
+              <option value="">请选择年级...</option>
+              <option value="1">一年级</option>
+              <option value="2">二年级</option>
+              <option value="3">三年级</option>
+              <option value="4">四年级</option>
+              <option value="5">五年级</option>
+              <option value="6">六年级</option>
+              <option value="7">七年级</option>
+              <option value="8">八年级</option>
+              <option value="9">九年级</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label>关联班级（必填，可多选） <button type="button" id="btn-select-all-cls" style="border:none; background:none; color:var(--teal); font-size:12px; font-weight:700; cursor:pointer; padding:0 0 0 6px;">全选本年级</button></label>
+            <div id="exam-classes-box" class="exam-cls-picker">
+              <span style="font-size:12.5px; color:var(--ink-muted);">请先选择年级</span>
+            </div>
           </div>
         </div>
 
@@ -266,7 +290,10 @@
   <script>
     (function () {
       var examsList = [];
+      var allClassesList = [];
+      var selectedClassIds = [];
       var hasApiKey = false;
+      var GRADE_LABELS = ["", "一年级", "二年级", "三年级", "四年级", "五年级", "六年级", "七年级", "八年级", "九年级"];
       var currentModel = "deepseek-flash";
       var selectedPaperFile = null;
       var editingExamId = "";
@@ -365,12 +392,15 @@
               '</div>' +
               '<div class="class-card-meta">' +
                 '<span>' + escapeHtml(ex.date || "") + '</span>' +
+                (ex.grade ? '<span>' + escapeHtml(GRADE_LABELS[ex.grade] || (ex.grade + "年级")) + '</span>' : '') +
+                (ex.class_names && ex.class_names.length ? '<span>' + escapeHtml(ex.class_names.join(" / ")) + '</span>' : '') +
                 '<span>共 ' + ex.question_count + ' 题</span>' +
                 '<span>' + ((ex.sections && ex.sections.length) || 0) + ' 个大题</span>' +
               '</div>' +
               '<div class="exam-card-actions">' +
                 '<a class="btn-primary btn-sm" href="/api/exams/pdf?id=' + encodeURIComponent(ex.id) + '" target="_blank">预览矢量 PDF</a>' +
                 '<a class="btn-outline btn-sm" href="/api/exams/pdf?id=' + encodeURIComponent(ex.id) + '&download=1">下载答题卡</a>' +
+                '<a class="btn-outline btn-sm" href="/analytics?exam=' + encodeURIComponent(ex.id) + '">查看学情</a>' +
                 '<button type="button" class="btn-outline btn-sm" data-sheet-id="' + escapeHtml(ex.id) + '">编辑答题卡</button>' +
                 '<button type="button" class="btn-outline btn-sm" data-hd-id="' + escapeHtml(ex.id) + '" data-hd-title="' + escapeHtml(ex.title) + '">高清答题卡存档</button>' +
                 '<button type="button" class="btn-outline btn-sm" data-edit-id="' + escapeHtml(ex.id) + '">编辑答案</button>' +
@@ -426,12 +456,57 @@
               document.getElementById("user-avatar").textContent = d.username.slice(0, 1).toUpperCase();
             }
             examsList = d.exams || [];
+            allClassesList = d.classes || [];
             hasApiKey = !!d.has_api_key;
             currentModel = d.model || "deepseek-flash";
             document.getElementById("editor-model-badge").textContent = "模型：" + currentModel;
             renderExamsList();
           });
       }
+
+      function renderExamClassPicker(gradeVal) {
+        var box = document.getElementById("exam-classes-box");
+        var g = parseInt(gradeVal, 10) || 0;
+        if (!g) {
+          box.innerHTML = '<span style="font-size:12.5px; color:var(--ink-muted);">请先选择年级</span>';
+          return;
+        }
+        var matched = allClassesList.filter(function (c) { return Number(c.grade) === g; });
+        if (!matched.length) {
+          box.innerHTML = '<span style="font-size:12.5px; color:var(--coral);">该年级暂无班级，<a href="/classes" style="color:var(--teal); font-weight:700;">去班级页添加 →</a></span>';
+          return;
+        }
+        var html = "";
+        for (var i = 0; i < matched.length; i++) {
+          var c = matched[i];
+          var checked = selectedClassIds.indexOf(c.id) >= 0;
+          html += '<label class="exam-cls-chip' + (checked ? ' checked' : '') + '"><input type="checkbox" value="' + escapeHtml(c.id) + '"' + (checked ? ' checked' : '') + ' /> ' + escapeHtml(c.name) + '（' + ((c.students || []).length) + '人）</label>';
+        }
+        box.innerHTML = html;
+        box.querySelectorAll('input[type="checkbox"]').forEach(function (chk) {
+          chk.addEventListener("change", function () {
+            var id = this.value;
+            if (this.checked) {
+              if (selectedClassIds.indexOf(id) < 0) selectedClassIds.push(id);
+              this.parentElement.classList.add("checked");
+            } else {
+              selectedClassIds = selectedClassIds.filter(function (x) { return x !== id; });
+              this.parentElement.classList.remove("checked");
+            }
+          });
+        });
+      }
+
+      document.getElementById("exam-grade").addEventListener("change", function () {
+        selectedClassIds = [];
+        renderExamClassPicker(this.value);
+      });
+      document.getElementById("btn-select-all-cls").addEventListener("click", function () {
+        var g = parseInt(document.getElementById("exam-grade").value, 10) || 0;
+        if (!g) return;
+        selectedClassIds = allClassesList.filter(function (c) { return Number(c.grade) === g; }).map(function (c) { return c.id; });
+        renderExamClassPicker(g);
+      });
 
       function showListView() {
         document.getElementById("editor-view").style.display = "none";
@@ -778,11 +853,17 @@
           editingExamId = examObj.id || "";
           document.getElementById("exam-title").value = examObj.title || "";
           document.getElementById("exam-type").value = examObj.exam_type || "小测";
+          document.getElementById("exam-grade").value = examObj.grade ? String(examObj.grade) : "";
+          selectedClassIds = (examObj.class_ids || []).slice();
+          renderExamClassPicker(examObj.grade || 0);
           paperText = examObj.paper_text || "";
           editorSections = JSON.parse(JSON.stringify(examObj.sections || []));
           showStep2(false);
         } else {
           editingExamId = "";
+          document.getElementById("exam-grade").value = "";
+          selectedClassIds = [];
+          renderExamClassPicker(0);
           document.getElementById("exam-title").value = "";
           document.getElementById("exam-type").value = "小测";
           paperText = "";
@@ -1331,8 +1412,11 @@
 
       function runPaperParse(mode) {
         var title = document.getElementById("exam-title").value.trim();
+        var gradeVal = parseInt(document.getElementById("exam-grade").value, 10) || 0;
         var pasted = document.getElementById("paper-text-input").value.trim();
         if (!title) { setAlert("parse-status", "error", "请先输入考试名称。"); return; }
+        if (gradeVal < 1 || gradeVal > 9) { setAlert("parse-status", "error", "请先选择年级（1-9 年级）。"); return; }
+        if (!selectedClassIds.length) { setAlert("parse-status", "error", "请至少选择一个关联班级。"); return; }
         if (!selectedPaperFile && !pasted) { setAlert("parse-status", "error", "请上传试卷文件或粘贴试卷文本。"); return; }
 
         var aiBtn = document.getElementById("btn-ai-parse");
@@ -1391,7 +1475,10 @@
       document.getElementById("btn-save-generate").addEventListener("click", function () {
         var title = document.getElementById("exam-title").value.trim();
         var examType = document.getElementById("exam-type").value;
+        var gradeVal = parseInt(document.getElementById("exam-grade").value, 10) || 0;
         if (!title) { setAlert("editor-status", "error", "请输入考试名称。"); return; }
+        if (gradeVal < 1 || gradeVal > 9) { setAlert("editor-status", "error", "请先选择年级（点击左上「重新上传试卷」或返回设置）。"); return; }
+        if (!selectedClassIds.length) { setAlert("editor-status", "error", "请至少选择一个关联班级。"); return; }
 
         var list = flatQuestions();
         var firstMissing = null;
@@ -1420,6 +1507,8 @@
             id: editingExamId,
             title: title,
             exam_type: examType,
+            grade: gradeVal,
+            class_ids: selectedClassIds,
             paper_text: paperText,
             sections: editorSections
           })

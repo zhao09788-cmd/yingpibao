@@ -87,6 +87,9 @@ namespace YingPiBao
         public string title { get; set; }
         public string sheet_title { get; set; }
         public string exam_type { get; set; }
+        public int grade { get; set; }
+        public List<string> class_ids { get; set; }
+        public List<string> class_names { get; set; }
         public string date { get; set; }
         public string created_at { get; set; }
         public double total_score { get; set; }
@@ -100,6 +103,9 @@ namespace YingPiBao
             title = "";
             sheet_title = "";
             exam_type = "小测";
+            grade = 0;
+            class_ids = new List<string>();
+            class_names = new List<string>();
             date = "";
             created_at = "";
             paper_text = "";
@@ -1619,6 +1625,46 @@ namespace YingPiBao
             bool b;
             if (bool.TryParse(Convert.ToString(dict[key]), out b)) return b;
             return fallback;
+        }
+
+        public static string GeneratePersonalAnalysis(AppSettings settings, string promptContext, out string error)
+        {
+            error = null;
+            if (settings == null || string.IsNullOrWhiteSpace(settings.api_key))
+            {
+                error = "尚未配置 DeepSeek API Key，请先在「设置」页面配置。";
+                return "";
+            }
+            if (string.IsNullOrWhiteSpace(promptContext))
+            {
+                error = "缺少学生成绩分析数据。";
+                return "";
+            }
+
+            string systemPrompt =
+                "你是一名经验丰富的小学英语老师兼学情分析专家。请根据提供的学生本次测验成绩、年级与班级排名、各题型得分、错题错因、作文评语及历次成绩变化，写一份 150–250 字的「个人专属学习诊断与提分建议」。\n" +
+                "要求：\n" +
+                "1. 语气温暖鼓励但实事求是，适合老师面批或直接发给家长沟通。\n" +
+                "2. 分三小段输出（不要用 markdown 代码块或 # 标题）：\n" +
+                "   - 【成绩定位】概括分数、年级/班级排名及较上次的进退变化；\n" +
+                "   - 【强弱诊断】具体点出优势题型、失分重灾区及典型错因；\n" +
+                "   - 【提分建议】给出 2–3 条具体可执行的下一阶段复习动作。\n" +
+                "3. 严格依据给定数据，不要编造未出现的分数或知识点。";
+
+            string model = string.IsNullOrWhiteSpace(settings.model) ? "deepseek-flash" : settings.model.Trim();
+            var payload = new Dictionary<string, object>();
+            payload["model"] = model;
+            payload["temperature"] = 0.3;
+            payload["max_tokens"] = 600;
+            payload["messages"] = new object[]
+            {
+                new Dictionary<string, object> { { "role", "system" }, { "content", systemPrompt } },
+                new Dictionary<string, object> { { "role", "user" }, { "content", promptContext } }
+            };
+
+            string content = SendChatRequest(settings, payload, 60000, out error);
+            if (error != null) return "";
+            return (content ?? "").Trim();
         }
     }
 

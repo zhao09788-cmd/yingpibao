@@ -685,6 +685,14 @@
       document.getElementById("sel-exam").addEventListener("change", function () {
         currentExamId = this.value;
         document.getElementById("edit-sel-exam").value = currentExamId;
+        var ex = findExam(currentExamId);
+        if (ex && ex.class_ids && ex.class_ids.length) {
+          if (ex.class_ids.indexOf(currentClassId) < 0) {
+            currentClassId = ex.class_ids[0];
+            document.getElementById("sel-class").value = currentClassId;
+            document.getElementById("edit-sel-class").value = currentClassId;
+          }
+        }
         updateSetupExamInfo();
         refreshProgress();
       });

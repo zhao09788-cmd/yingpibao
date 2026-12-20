@@ -803,6 +803,9 @@ namespace YingPiBao
                 ed["title"] = ex.title;
                 ed["exam_type"] = ex.exam_type;
                 ed["date"] = ex.date;
+                ed["grade"] = ex.grade;
+                ed["class_ids"] = ex.class_ids ?? new List<string>();
+                ed["class_names"] = ex.class_names ?? new List<string>();
                 ed["total_score"] = ex.total_score;
                 ed["obj_count"] = objCnt;
                 ed["obj_max"] = Math.Round(objMax, 2);
