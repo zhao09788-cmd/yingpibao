@@ -296,8 +296,8 @@ namespace YingPiBao
             double frameW = PrintableWidthMm; // 182 mm
             double rowStep = 6.8;
             double frameH = Math.Max(60.0, rowsPerCol * rowStep + 10.4);
-            double rx = 2.65;
-            double ry = 1.35;
+            double idCircleR = 2.05;  // standard circle (diameter 4.10mm, fits 5.0mm pitch cleanly)
+            double optCircleR = 2.25; // standard circle (diameter 4.50mm, fits 6.8mm/7.1mm pitch cleanly)
 
             // Top-right 3 Student ID hand-writing boxes (3 x 10.0mm) directly ABOVE thick black outer frame
             double idBoxW = 30.0;
@@ -318,7 +318,7 @@ namespace YingPiBao
             // Thick sharp-corner outer black rectangle
             DrawStrokeRect(sb, xFrame, yFrame, frameW, frameH, 2.5);
 
-            // Inner top-right separator lines & 3-col x 10-row rectangular Student ID boxes
+            // Inner top-right separator lines & 3-col x 10-row standard circular Student ID bubbles
             // with crisp vertical divider lines between each digit strip!
             if (drawStudentId)
             {
@@ -336,8 +336,8 @@ namespace YingPiBao
                     for (int digit = 0; digit <= 9; digit++)
                     {
                         double cy = idStartCY + digit * idRowStep;
-                        DrawCenteredRect(sb, cx, cy, rx, ry, 0.95);
-                        DrawCenteredAscii(sb, cx, cy + 0.76, digit.ToString(CultureInfo.InvariantCulture), 6.0, true);
+                        DrawCenteredCircle(sb, cx, cy, idCircleR, 0.95);
+                        DrawCenteredAscii(sb, cx, cy + 0.76, digit.ToString(CultureInfo.InvariantCulture), 6.2, true);
                     }
                 }
             }
@@ -388,14 +388,14 @@ namespace YingPiBao
                         double cx = firstBoxCX + s * bubblePitch;
                         if (s < opts.Count)
                         {
-                            DrawCenteredRect(sb, cx, cy, rx, ry, 1.0);
+                            DrawCenteredCircle(sb, cx, cy, optCircleR, 1.0);
                             string label = (opts[s] ?? "").Trim();
-                            DrawCenteredAscii(sb, cx, cy + 0.73, label, 5.8, true);
+                            DrawCenteredAscii(sb, cx, cy + 0.76, label, 6.2, true);
                         }
                         else
                         {
-                            // Unused bubble slot -> crossed-out rectangle
-                            DrawCrossedRect(sb, cx, cy, rx, ry, 1.0);
+                            // Unused bubble slot -> crossed-out standard circle
+                            DrawCrossedCircle(sb, cx, cy, optCircleR, 1.0);
                         }
                     }
                 }
@@ -555,6 +555,36 @@ namespace YingPiBao
               .Append(Fmt(widthPt)).Append(" w ")
               .Append(Fmt(x)).Append(' ').Append(Fmt(y)).Append(' ')
               .Append(Fmt(Mm(wMm))).Append(' ').Append(Fmt(Mm(hMm))).Append(" re S\n");
+        }
+
+        private static void DrawCenteredCircle(StringBuilder sb, double cxMm, double cyMm, double rMm, double widthPt)
+        {
+            double cx = Mm(cxMm);
+            double cy = Y(cyMm);
+            double r = Mm(rMm);
+            double k = r * 0.5522847498;
+            sb.Append("0 G ").Append(Fmt(widthPt)).Append(" w ")
+              .Append(Fmt(cx + r)).Append(' ').Append(Fmt(cy)).Append(" m ")
+              .Append(Fmt(cx + r)).Append(' ').Append(Fmt(cy + k)).Append(' ')
+              .Append(Fmt(cx + k)).Append(' ').Append(Fmt(cy + r)).Append(' ')
+              .Append(Fmt(cx)).Append(' ').Append(Fmt(cy + r)).Append(" c ")
+              .Append(Fmt(cx - k)).Append(' ').Append(Fmt(cy + r)).Append(' ')
+              .Append(Fmt(cx - r)).Append(' ').Append(Fmt(cy + k)).Append(' ')
+              .Append(Fmt(cx - r)).Append(' ').Append(Fmt(cy)).Append(" c ")
+              .Append(Fmt(cx - r)).Append(' ').Append(Fmt(cy - k)).Append(' ')
+              .Append(Fmt(cx - k)).Append(' ').Append(Fmt(cy - r)).Append(' ')
+              .Append(Fmt(cx)).Append(' ').Append(Fmt(cy - r)).Append(" c ")
+              .Append(Fmt(cx + k)).Append(' ').Append(Fmt(cy - r)).Append(' ')
+              .Append(Fmt(cx + r)).Append(' ').Append(Fmt(cy - k)).Append(' ')
+              .Append(Fmt(cx + r)).Append(' ').Append(Fmt(cy)).Append(" c S\n");
+        }
+
+        private static void DrawCrossedCircle(StringBuilder sb, double cxMm, double cyMm, double rMm, double widthPt)
+        {
+            DrawCenteredCircle(sb, cxMm, cyMm, rMm, widthPt);
+            double d = rMm * 0.7071;
+            DrawLine(sb, cxMm - d, cyMm - d, cxMm + d, cyMm + d, 0.85);
+            DrawLine(sb, cxMm - d, cyMm + d, cxMm + d, cyMm - d, 0.85);
         }
 
         private static void DrawCenteredRect(StringBuilder sb, double cxMm, double cyMm, double rxMm, double ryMm, double widthPt)

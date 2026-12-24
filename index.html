@@ -680,9 +680,9 @@
           <p>将纸面光照作为独立背景层剥离。双侧谷值检测免疫单侧锐利阴影边，成对形态学闭运算擦除涂块且 0 px 边界光晕。</p>
         </div>
         <div class="pillar">
-          <div class="pillar-idx">03 / STROKE-FILTER</div>
-          <h3>抑制印刷细字与边框</h3>
-          <p>通过 3×3 灰度膨胀过滤方框边线与印刷字母 A/B/C/D/0-9，只保留大面积实心填涂信号，配合严格内缩核心区 ROI。</p>
+          <div class="pillar-idx">03 / CIRCLE-BUBBLE</div>
+          <h3>标准圆气泡 + 细字抑制</h3>
+          <p>采用无死角的<strong>标准正圆</strong>填涂气泡（非椭圆/方形），顺应自然书写习惯大幅提升涂满率；配合 3×3 灰度膨胀过滤字母与圆环边线。</p>
         </div>
         <div class="pillar">
           <div class="pillar-idx">04 / ZERO-SILENT-ERR</div>
@@ -833,8 +833,8 @@
         </div>
         <div class="feat">
           <div class="feat-ico">OMR</div>
-          <h3>矩形标准矢量答题卡</h3>
-          <p>自动生成清晰矢量 PDF，无冗余考场提示；填空横线按答案长度智能并排，非选择题区域支持可视化自由编辑。</p>
+          <h3>标准圆气泡矢量答题卡</h3>
+          <p>自动生成清晰矢量 PDF，采用无死角标准正圆气泡（非椭圆/方形）与圆形内缩采样 ROI，填空横线按答案长度智能并排。</p>
         </div>
         <div class="feat">
           <div class="feat-ico">OPS</div>
@@ -884,7 +884,7 @@
       { id: "11", cat: "align", title: "多线仿射内部基准校准", desc: "追踪 152/162/172mm 竖线与 54mm 横线，同步求解 (dx, dy, sx, sy)。" },
       { id: "12", cat: "align", title: "整行整列投影微对齐", desc: "利用所有方框印刷边框做整体投影寻峰，吸收打印缩放微误差。" },
       { id: "13", cat: "align", title: "3×3 灰度膨胀细字抑制", desc: "抹除方框内印刷字母 A/B/C/D/0-9 与细线，完整保留实心铅笔/水笔涂块。" },
-      { id: "14", cat: "align", title: "严格内缩核心区 ROI", desc: "仅采样 ±1.7mm × ±0.65mm 内核区域，彻底避开外框印刷边线干扰。" },
+      { id: "14", cat: "align", title: "严格内缩圆形 ROI", desc: "仅采样气泡中心 r=1.4mm 正圆内核区域，彻底避开印刷圆环边线干扰。" },
       { id: "15", cat: "align", title: "局部白基准与均衡加权", desc: "框外环带 85 分位白纸基准 + 左右半区覆盖均衡度，防止边角污渍误判。" },
       { id: "16", cat: "gate", title: "整卷 1D Otsu 双峰标定", desc: "汇总全卷所有选项得分动态求阈值，自适应轻涂 HB 与重涂 2B。" },
       { id: "17", cat: "gate", title: "非最大中位数空白基线", desc: "对每题其余未选框取中位数作为本行空底，消除局部纸质差异。" },
@@ -968,47 +968,53 @@
       // Laser sweep line position
       const sweepY = fy + ((Math.sin(scanT) * 0.5 + 0.5) * (fh + 180));
 
-      // Draw ID bubbles (042)
+      // Draw ID standard circular bubbles (042)
       const idDigits = [0, 4, 2];
       for (let c = 0; c < 3; c++) {
         for (let d = 0; d < 10; d++) {
-          const bx = idX + c * 22 + 5;
-          const by = fy + 8 + d * 15.6;
+          const cx = idX + c * 22 + 11;
+          const cy = fy + 12 + d * 15.6;
           const filled = idDigits[c] === d;
-          sctx.fillStyle = filled ? "#111827" : "transparent";
-          sctx.strokeStyle = "#94a3b8";
-          sctx.lineWidth = 0.8;
-          sctx.fillRect(bx, by, 12, 7.5);
-          sctx.strokeRect(bx, by, 12, 7.5);
-          if (filled && sweepY > by) {
+          sctx.beginPath();
+          sctx.arc(cx, cy, 5.4, 0, Math.PI * 2);
+          if (filled) { sctx.fillStyle = "#111827"; sctx.fill(); }
+          sctx.strokeStyle = filled ? "#111827" : "#94a3b8";
+          sctx.lineWidth = 0.9;
+          sctx.stroke();
+          if (filled && sweepY > cy) {
+            sctx.beginPath();
+            sctx.arc(cx, cy, 7.6, 0, Math.PI * 2);
             sctx.strokeStyle = "#10b981";
             sctx.lineWidth = 1.4;
-            sctx.strokeRect(bx - 2, by - 2, 16, 11.5);
+            sctx.stroke();
           }
         }
       }
 
-      // Draw 30 mock choice questions (3 cols x 10 rows)
+      // Draw 30 mock choice questions with standard circular bubbles (3 cols x 10 rows)
       for (let i = 0; i < 30; i++) {
         const col = Math.floor(i / 10);
         const row = i % 10;
         const qx = fx + 10 + col * 86;
-        const qy = fy + 14 + row * 18;
+        const qy = fy + 18 + row * 18;
         sctx.fillStyle = "#354356";
         sctx.font = "9px monospace";
-        sctx.fillText(String(i + 1).padStart(2, " "), qx, qy + 6);
+        sctx.fillText(String(i + 1).padStart(2, " "), qx, qy + 3.5);
         for (let o = 0; o < 4; o++) {
-          const bx = qx + 15 + o * 16;
+          const cx = qx + 21 + o * 16;
           const filled = mockAns[i] === o;
-          sctx.fillStyle = filled ? "#111827" : "transparent";
-          sctx.strokeStyle = "#94a3b8";
-          sctx.lineWidth = 0.7;
-          sctx.fillRect(bx, qy, 11.5, 6.5);
-          sctx.strokeRect(bx, qy, 11.5, 6.5);
+          sctx.beginPath();
+          sctx.arc(cx, qy, 5.6, 0, Math.PI * 2);
+          if (filled) { sctx.fillStyle = "#111827"; sctx.fill(); }
+          sctx.strokeStyle = filled ? "#111827" : "#94a3b8";
+          sctx.lineWidth = 0.85;
+          sctx.stroke();
           if (filled && sweepY > qy) {
+            sctx.beginPath();
+            sctx.arc(cx, qy, 7.8, 0, Math.PI * 2);
             sctx.strokeStyle = "#06b6d4";
             sctx.lineWidth = 1.4;
-            sctx.strokeRect(bx - 1.5, qy - 1.5, 14.5, 9.5);
+            sctx.stroke();
           }
         }
       }
@@ -1089,20 +1095,24 @@
       ctx.font = "13px monospace";
       ctx.fillText("Class: ________   Name: ________   ID: 042", 56, 102);
 
-      // Draw bubbles
+      // Draw standard circular bubbles
       for (let r = 0; r < 6; r++) {
-        const y = 132 + r * 30;
+        const y = 138 + r * 30;
         ctx.fillStyle = isHd ? "#0f172a" : "#333";
         ctx.font = "12px monospace";
-        ctx.fillText(String(r + 1).padStart(2, "0"), 56, y + 11);
+        ctx.fillText(String(r + 1).padStart(2, "0"), 56, y + 4);
         for (let c = 0; c < 4; c++) {
-          const x = 86 + c * 42;
+          const x = 98 + c * 42;
           const filled = ((r + c) % 4 === 1);
-          ctx.fillStyle = filled ? (isHd ? "#05070d" : "#262626") : "transparent";
-          ctx.strokeStyle = isHd ? "#64748b" : "#777";
-          ctx.lineWidth = 1.1;
-          ctx.fillRect(x, y, 28, 13);
-          ctx.strokeRect(x, y, 28, 13);
+          ctx.beginPath();
+          ctx.arc(x, y, 10, 0, Math.PI * 2);
+          if (filled) {
+            ctx.fillStyle = isHd ? "#05070d" : "#262626";
+            ctx.fill();
+          }
+          ctx.strokeStyle = isHd ? (filled ? "#05070d" : "#64748b") : "#777";
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
         }
       }
 

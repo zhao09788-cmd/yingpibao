@@ -713,29 +713,29 @@ namespace YingPiBao
 
         private static double MeasureBoxDarkness(byte[] normGray, byte[] openedGray, int w, int h, double cxPx, double cyPx, double globalBlackRef, out double fillRatio, out double fillMean)
         {
-            // Technique 14: Strict interior ROI (±1.7mm x ±0.65mm) completely avoids printed box border!
-            int innerHalfW = 17;
-            int innerHalfH = 6;
+            // Technique 14: Strict interior circular disc ROI (r=14px = 1.4mm) matches standard circular bubbles & avoids printed border!
+            int innerR = 14;
+            int innerRSq = innerR * innerR;
             int icx = (int)Math.Round(cxPx);
             int icy = (int)Math.Round(cyPx);
 
-            // Technique 15: Sample local 85th-percentile white level from ring outside box
-            int outerW = 30;
-            int outerH = 18;
-            int rx0 = Clamp(icx - outerW - 4, 0, w - 1);
-            int rx1 = Clamp(icx + outerW + 4, 0, w - 1);
-            int ry0 = Clamp(icy - outerH - 3, 0, h - 1);
-            int ry1 = Clamp(icy + outerH + 3, 0, h - 1);
+            // Technique 15: Sample local 85th-percentile white level from ring outside circle
+            int outerR = 26;
+            int rx0 = Clamp(icx - outerR - 4, 0, w - 1);
+            int rx1 = Clamp(icx + outerR + 4, 0, w - 1);
+            int ry0 = Clamp(icy - outerR - 4, 0, h - 1);
+            int ry1 = Clamp(icy + outerR + 4, 0, h - 1);
 
             var whiteHist = new int[256];
             int whiteCount = 0;
             for (int y = ry0; y <= ry1; y += 2)
             {
                 int rowOff = y * w;
-                bool yEdge = (y < icy - outerH) || (y > icy + outerH);
+                int dy = y - icy;
                 for (int x = rx0; x <= rx1; x += 2)
                 {
-                    if (!yEdge && x >= icx - outerW && x <= icx + outerW) continue;
+                    int dx = x - icx;
+                    if (dx * dx + dy * dy < outerR * outerR) continue;
                     whiteHist[normGray[rowOff + x]]++;
                     whiteCount++;
                 }
@@ -758,10 +758,10 @@ namespace YingPiBao
             if (bLocal > wLocal - 55.0) bLocal = wLocal - 55.0;
             double denom = Math.Max(50.0, wLocal - bLocal);
 
-            int ix0 = Clamp(icx - innerHalfW, 0, w - 1);
-            int ix1 = Clamp(icx + innerHalfW, 0, w - 1);
-            int iy0 = Clamp(icy - innerHalfH, 0, h - 1);
-            int iy1 = Clamp(icy + innerHalfH, 0, h - 1);
+            int ix0 = Clamp(icx - innerR, 0, w - 1);
+            int ix1 = Clamp(icx + innerR, 0, w - 1);
+            int iy0 = Clamp(icy - innerR, 0, h - 1);
+            int iy1 = Clamp(icy + innerR, 0, h - 1);
 
             int total = 0;
             int darkCount = 0;
@@ -774,8 +774,12 @@ namespace YingPiBao
             for (int y = iy0; y <= iy1; y++)
             {
                 int rowOff = y * w;
+                int dy = y - icy;
+                int dySq = dy * dy;
                 for (int x = ix0; x <= ix1; x++)
                 {
+                    int dx = x - icx;
+                    if (dx * dx + dySq > innerRSq) continue;
                     double val = normGray[rowOff + x];
                     double oVal = openedGray[rowOff + x];
                     double rel = Math.Max(0.0, Math.Min(1.0, (wLocal - val) / denom));
@@ -1013,9 +1017,9 @@ namespace YingPiBao
                     for (int row = 0; row < rowsPerCol; row++)
                     {
                         int yPx = Clamp((int)Math.Round((FirstRowCYMm + row * RowStepMm) * PxPerMm), 15, h - 15);
-                        int xL = Clamp((int)Math.Round(baseX + sx - 26), 0, w - 1);
-                        int xR = Clamp((int)Math.Round(baseX + sx + 26), 0, w - 1);
-                        // Crisp box edges are darker than center paper
+                        int xL = Clamp((int)Math.Round(baseX + sx - 22), 0, w - 1);
+                        int xR = Clamp((int)Math.Round(baseX + sx + 22), 0, w - 1);
+                        // Crisp circular edges are darker than center paper
                         score += (255 - normGray[yPx * w + xL]) + (255 - normGray[yPx * w + xR]);
                         cnt++;
                     }
@@ -1039,8 +1043,8 @@ namespace YingPiBao
                     {
                         double colXMm = ObjAreaXMm + col * ColPitchMm;
                         int cx = Clamp((int)Math.Round((colXMm + FirstBoxOffsetMm) * PxPerMm + colDx[col]), 10, w - 10);
-                        int yT = Clamp((int)Math.Round(baseY + sy - 13), 0, h - 1);
-                        int yB = Clamp((int)Math.Round(baseY + sy + 13), 0, h - 1);
+                        int yT = Clamp((int)Math.Round(baseY + sy - 22), 0, h - 1);
+                        int yB = Clamp((int)Math.Round(baseY + sy + 22), 0, h - 1);
                         score += (255 - normGray[yT * w + cx]) + (255 - normGray[yB * w + cx]);
                         cnt++;
                     }
