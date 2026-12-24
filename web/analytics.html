@@ -417,13 +417,20 @@
       // Level 2: Exam Detail View
       function openExamView(examId) {
         fetch("/api/analytics/exam?id=" + encodeURIComponent(examId), { credentials: "same-origin" })
-          .then(function (r) { return r.json(); })
+          .then(function (r) {
+            if (r.status === 401) { window.location.href = "/login"; return null; }
+            return r.json();
+          })
           .then(function (d) {
-            if (!d || !d.ok) { alert((d && d.error) || "加载测验学情失败"); return; }
+            if (!d) return;
+            if (!d.ok) { alert((d && d.error) || "加载测验学情失败"); return; }
             currentExamData = d;
             currentExamClassFilter = "all";
             renderExamView();
             showView("exam");
+          })
+          .catch(function (err) {
+            alert("打开测验学情出错：" + (err && err.message ? err.message : err));
           });
       }
 
@@ -575,7 +582,7 @@
         var tbody = document.getElementById("ex-rank-tbody");
         var bq = "exam_id=" + encodeURIComponent(currentExamData.exam.id) +
                  "&class_id=" + encodeURIComponent(currentExamClassFilter === "all" ? "" : currentExamClassFilter) +
-                 "&sort=" + encodeURIComponent(sort === "grade_rank" ? "rank" : (sort === "student_no" ? "no" : "rank")) +
+                 "&sort=" + encodeURIComponent(sortBy === "grade_rank" ? "rank" : (sortBy === "student_no" ? "no" : "rank")) +
                  "&mode=full";
         var bPdfBtn = document.getElementById("btn-ex-batch-ann-pdf");
         var bZipBtn = document.getElementById("btn-ex-batch-ann-zip");
