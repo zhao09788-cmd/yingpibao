@@ -1,0 +1,1188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>英批宝 YingPiBao v12 — 工业级光学阅卷 × AI 智能批改引擎</title>
+  <meta name="description" content="英批宝（YingPiBao）：面向小学英语教师的本地部署自动改卷系统。吸收门口易测级识别精髓，自研 24 项 OpenCV 级视觉算法、双侧谷值抗阴影检测、形态学闭运算背景均衡与零阴影智能高清扫描。" />
+  <link rel="icon" type="image/x-icon" href="web/favicon.ico" />
+  <style>
+    :root {
+      --bg: #050811;
+      --bg-2: #0a1020;
+      --card: rgba(13, 21, 38, 0.72);
+      --card-hover: rgba(18, 29, 52, 0.88);
+      --border: rgba(94, 234, 212, 0.16);
+      --border-strong: rgba(56, 189, 248, 0.42);
+      --text: #e6eefb;
+      --muted: #8fa3bf;
+      --cyan: #22d3ee;
+      --teal: #10b981;
+      --indigo: #818cf8;
+      --amber: #fbbf24;
+      --rose: #fb7185;
+      --mono: "JetBrains Mono", "Fira Code", "Cascadia Code", Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      overflow-x: hidden;
+    }
+
+    /* Ambient tech background */
+    .bg-grid {
+      position: fixed;
+      inset: 0;
+      z-index: -2;
+      background-image:
+        linear-gradient(rgba(34, 211, 238, 0.045) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(34, 211, 238, 0.045) 1px, transparent 1px);
+      background-size: 48px 48px;
+      mask-image: radial-gradient(ellipse 80% 60% at 50% 10%, #000 35%, transparent 100%);
+      -webkit-mask-image: radial-gradient(ellipse 80% 60% at 50% 10%, #000 35%, transparent 100%);
+    }
+    .bg-glow {
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      background:
+        radial-gradient(640px 420px at 15% 12%, rgba(34, 211, 238, 0.14), transparent 70%),
+        radial-gradient(580px 420px at 85% 18%, rgba(99, 102, 241, 0.15), transparent 70%),
+        radial-gradient(700px 460px at 50% 88%, rgba(16, 185, 129, 0.10), transparent 72%);
+    }
+
+    a { color: inherit; text-decoration: none; }
+    .container { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+
+    /* Nav */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      background: rgba(5, 8, 17, 0.72);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+    }
+    .nav {
+      height: 68px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+    }
+    .brand img {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      box-shadow: 0 0 18px rgba(34, 211, 238, 0.35);
+      border: 1px solid rgba(255,255,255,0.16);
+    }
+    .brand .ver {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      color: var(--cyan);
+      border: 1px solid rgba(34, 211, 238, 0.4);
+      background: rgba(34, 211, 238, 0.08);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .nav-links a:hover { color: var(--text); }
+    .nav-cta {
+      padding: 8px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      background: linear-gradient(135deg, rgba(34,211,238,0.18), rgba(99,102,241,0.22));
+      border: 1px solid var(--border-strong);
+      color: #fff;
+      transition: transform .18s ease, box-shadow .18s ease;
+    }
+    .nav-cta:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 0 22px rgba(34, 211, 238, 0.32);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 72px 0 56px;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 44px;
+      align-items: center;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(34, 211, 238, 0.32);
+      background: rgba(34, 211, 238, 0.07);
+      color: var(--cyan);
+      margin-bottom: 20px;
+    }
+    .pulse-dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--teal);
+      box-shadow: 0 0 10px var(--teal);
+      animation: pulse 1.8s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(1.4); }
+    }
+
+    h1 {
+      font-size: clamp(34px, 4.6vw, 56px);
+      line-height: 1.12;
+      letter-spacing: -0.02em;
+      font-weight: 800;
+      margin-bottom: 18px;
+    }
+    .grad {
+      background: linear-gradient(95deg, #67e8f9 0%, #38bdf8 32%, #818cf8 68%, #34d399 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .hero-sub {
+      font-size: 16.5px;
+      color: var(--muted);
+      max-width: 560px;
+      margin-bottom: 30px;
+    }
+    .hero-sub strong { color: #dbeafe; font-weight: 600; }
+
+    .btn-row { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 34px; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 22px;
+      border-radius: 12px;
+      font-size: 14.5px;
+      font-weight: 600;
+      transition: all .2s ease;
+      cursor: pointer;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #06b6d4, #4f46e5);
+      color: #fff;
+      box-shadow: 0 8px 28px rgba(6, 182, 212, 0.30);
+      border: 1px solid rgba(255,255,255,0.2);
+    }
+    .btn-primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 12px 34px rgba(56, 189, 248, 0.44);
+    }
+    .btn-ghost {
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      color: var(--text);
+    }
+    .btn-ghost:hover {
+      border-color: var(--border-strong);
+      background: rgba(30, 41, 59, 0.8);
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .metric {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .metric .num {
+      font-family: var(--mono);
+      font-size: 20px;
+      font-weight: 700;
+      color: #fff;
+    }
+    .metric .num span { color: var(--cyan); }
+    .metric .lbl { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+
+    /* Hero interactive scanner canvas card */
+    .scanner-shell {
+      position: relative;
+      border-radius: 20px;
+      background: linear-gradient(180deg, rgba(14,22,40,0.92), rgba(7,12,24,0.96));
+      border: 1px solid rgba(56, 189, 248, 0.34);
+      padding: 16px;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65), 0 0 42px rgba(34, 211, 238, 0.14);
+    }
+    .scanner-topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+    .dots { display: flex; gap: 6px; }
+    .dots i { width: 9px; height: 9px; border-radius: 50%; display: block; background: #354356; }
+    .dots i:first-child { background: #fb7185; }
+    .dots i:nth-child(2) { background: #fbbf24; }
+    .dots i:nth-child(3) { background: #34d399; }
+    #scanCanvas {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 12px;
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      background: #0b1120;
+    }
+    .scanner-footer {
+      margin-top: 10px;
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: #67e8f9;
+    }
+
+    /* Sections */
+    section { padding: 72px 0; }
+    .sec-head { margin-bottom: 36px; }
+    .sec-tag {
+      font-family: var(--mono);
+      font-size: 12px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--cyan);
+      margin-bottom: 8px;
+    }
+    .sec-head h2 {
+      font-size: clamp(26px, 3vw, 38px);
+      font-weight: 800;
+      letter-spacing: -0.015em;
+      margin-bottom: 10px;
+    }
+    .sec-head p { color: var(--muted); max-width: 680px; font-size: 15.5px; }
+
+    /* 4 Pillars absorbed from 门口易测 */
+    .pillars {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .pillar {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px;
+      transition: border-color .2s, transform .2s;
+    }
+    .pillar:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-3px);
+    }
+    .pillar-idx {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--teal);
+      margin-bottom: 10px;
+    }
+    .pillar h3 { font-size: 16.5px; margin-bottom: 8px; color: #f1f5f9; }
+    .pillar p { font-size: 13.5px; color: var(--muted); }
+
+    /* Smart HD before/after interactive slider */
+    .hd-wrap {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 32px;
+      align-items: center;
+      background: linear-gradient(135deg, rgba(11,19,36,0.9), rgba(8,14,28,0.95));
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 28px;
+    }
+    .compare-box {
+      position: relative;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      user-select: none;
+      touch-action: none;
+      cursor: ew-resize;
+    }
+    #compareCanvas { width: 100%; height: auto; display: block; }
+    .compare-labels {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      pointer-events: none;
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+    .badge-raw {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(15,23,42,0.82);
+      border: 1px solid rgba(251,113,133,0.45);
+      color: #fda4af;
+    }
+    .badge-hd {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(15,23,42,0.82);
+      border: 1px solid rgba(52,211,153,0.45);
+      color: #6ee7b7;
+    }
+    .hd-info h3 { font-size: 22px; margin-bottom: 12px; }
+    .hd-info p { color: var(--muted); font-size: 14.5px; margin-bottom: 18px; }
+    .formula-box {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      background: rgba(3, 7, 18, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: 12px;
+      padding: 14px 16px;
+      color: #a5f3fc;
+      margin-bottom: 18px;
+      line-height: 1.8;
+    }
+    .hd-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .hd-stat {
+      background: rgba(15,23,42,0.75);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      text-align: center;
+    }
+    .hd-stat b { display: block; font-family: var(--mono); font-size: 19px; color: var(--teal); }
+    .hd-stat span { font-size: 11.5px; color: var(--muted); }
+
+    /* 24 OpenCV techniques matrix */
+    .filter-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 22px;
+    }
+    .tab {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      padding: 8px 15px;
+      border-radius: 999px;
+      border: 1px solid rgba(148,163,184,0.22);
+      background: rgba(15,23,42,0.6);
+      color: var(--muted);
+      cursor: pointer;
+      transition: all .18s ease;
+    }
+    .tab:hover { color: var(--text); border-color: var(--border-strong); }
+    .tab.active {
+      color: #06101d;
+      background: linear-gradient(90deg, var(--cyan), #60a5fa);
+      border-color: transparent;
+      font-weight: 700;
+    }
+    .algo-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .algo {
+      background: var(--card);
+      border: 1px solid rgba(148,163,184,0.14);
+      border-radius: 14px;
+      padding: 16px 18px;
+      transition: border-color .18s, background .18s, transform .18s;
+    }
+    .algo:hover {
+      border-color: var(--border-strong);
+      background: var(--card-hover);
+      transform: translateY(-2px);
+    }
+    .algo.hidden { display: none; }
+    .algo-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    .algo-id {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--cyan);
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(34,211,238,0.1);
+      border: 1px solid rgba(34,211,238,0.25);
+    }
+    .algo-cat { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+    .algo h4 { font-size: 14.5px; color: #f8fafc; margin-bottom: 5px; }
+    .algo p { font-size: 12.8px; color: var(--muted); }
+
+    /* Benchmarks */
+    .bench-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .bench {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px;
+    }
+    .bench-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .bench-name { font-family: var(--mono); font-size: 13px; color: #bae6fd; font-weight: 700; }
+    .pass {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(16,185,129,0.14);
+      border: 1px solid rgba(16,185,129,0.45);
+      color: #6ee7b7;
+    }
+    .bench p { font-size: 13.5px; color: var(--muted); margin-bottom: 14px; }
+    .bar-bg {
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(148,163,184,0.14);
+      overflow: hidden;
+      margin-bottom: 8px;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--teal), var(--cyan));
+    }
+    .bench-meta {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #e2e8f0;
+    }
+
+    /* Pipeline strip */
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .step {
+      background: var(--card);
+      border: 1px solid rgba(129,140,248,0.22);
+      border-radius: 14px;
+      padding: 16px 14px;
+      text-align: center;
+    }
+    .step b {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--indigo);
+      margin-bottom: 6px;
+    }
+    .step h4 { font-size: 13.5px; color: #f1f5f9; margin-bottom: 4px; }
+    .step p { font-size: 11.8px; color: var(--muted); }
+
+    /* Features */
+    .feat-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .feat {
+      background: var(--card);
+      border: 1px solid rgba(148,163,184,0.14);
+      border-radius: 16px;
+      padding: 22px;
+      transition: border-color .2s, transform .2s;
+    }
+    .feat:hover {
+      border-color: rgba(129,140,248,0.45);
+      transform: translateY(-2px);
+    }
+    .feat-ico {
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--mono);
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--cyan);
+      background: rgba(34,211,238,0.1);
+      border: 1px solid rgba(34,211,238,0.28);
+      margin-bottom: 14px;
+    }
+    .feat h3 { font-size: 16px; margin-bottom: 8px; }
+    .feat p { font-size: 13.5px; color: var(--muted); }
+
+    /* CTA bottom */
+    .cta-panel {
+      text-align: center;
+      padding: 54px 28px;
+      border-radius: 24px;
+      background: linear-gradient(135deg, rgba(6,182,212,0.14), rgba(79,70,229,0.18), rgba(16,185,129,0.12));
+      border: 1px solid rgba(56,189,248,0.34);
+    }
+    .cta-panel h2 { font-size: clamp(24px, 3vw, 34px); margin-bottom: 12px; }
+    .cta-panel p { color: var(--muted); max-width: 580px; margin: 0 auto 26px; font-size: 15px; }
+
+    footer {
+      border-top: 1px solid rgba(148,163,184,0.12);
+      padding: 32px 0 44px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .foot {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .foot a { color: #bae6fd; }
+    .foot a:hover { text-decoration: underline; }
+
+    /* Reveal animation */
+    .reveal { opacity: 0; transform: translateY(16px); transition: opacity .55s ease, transform .55s ease; }
+    .reveal.in { opacity: 1; transform: translateY(0); }
+
+    @media (max-width: 980px) {
+      .hero, .hd-wrap { grid-template-columns: 1fr; }
+      .pillars, .pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .algo-grid, .feat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .nav-links { display: none; }
+    }
+    @media (max-width: 600px) {
+      .pillars, .pipeline, .algo-grid, .feat-grid, .bench-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-grid"></div>
+  <div class="bg-glow"></div>
+
+  <header>
+    <div class="container nav">
+      <a class="brand" href="#">
+        <img src="assets/icons/icon_c_warm_campus.png" alt="英批宝图标" />
+        <span>英批宝 <span style="color:#64748b;font-weight:500;">YingPiBao</span></span>
+        <span class="ver">v12</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#pillars">识别精髓</a>
+        <a href="#smart-hd">零阴影高清</a>
+        <a href="#engine">24项算法</a>
+        <a href="#benchmarks">实测基准</a>
+        <a href="#features">全栈能力</a>
+      </nav>
+      <a class="nav-cta" href="https://github.com/zhao09788-cmd/yingpibao/releases/tag/v12" target="_blank" rel="noopener">GitHub Release →</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Hero -->
+    <section class="hero">
+      <div>
+        <div class="pill"><span class="pulse-dot"></span> PURE C# ZERO-DEP · OPENCV-GRADE PIPELINE</div>
+        <h1>
+          让每一次手机连扫<br />
+          都拥有<span class="grad">工业级阅卷精度</span>
+        </h1>
+        <p class="hero-sub">
+          <strong>英批宝（YingPiBao）</strong>吸收「门口易测」光学阅卷核心精髓，自研
+          <strong>24 项 OpenCV 级纯视觉算法</strong>。无需昂贵读卡机，手机局域网 HTTPS 无感连扫，
+          <strong>双侧谷值抗阴影定位 + 成对形态学闭运算去影</strong>，配合 DeepSeek 4 路并发精批与红笔留痕 PDF。
+        </p>
+        <div class="btn-row">
+          <a class="btn btn-primary" href="https://github.com/zhao09788-cmd/yingpibao/releases/tag/v12" target="_blank" rel="noopener">
+            下载 / 查看 v12 发布
+          </a>
+          <a class="btn btn-ghost" href="#engine">探索 24 项识别算法 ↓</a>
+          <a class="btn btn-ghost" href="https://github.com/zhao09788-cmd/yingpibao" target="_blank" rel="noopener">GitHub 源码</a>
+        </div>
+        <div class="metrics">
+          <div class="metric"><div class="num">40<span>/40</span></div><div class="lbl">55% 锐利阴影全对</div></div>
+          <div class="metric"><div class="num"><span>0</span></div><div class="lbl">异常题静默误判</div></div>
+          <div class="metric"><div class="num"><span>Δ=</span>3</div><div class="lbl">智能高清残余阴影</div></div>
+          <div class="metric"><div class="num">1202<span>ms</span></div><div class="lbl">单张全流程耗时</div></div>
+        </div>
+      </div>
+
+      <div class="scanner-shell">
+        <div class="scanner-topbar">
+          <div class="dots"><i></i><i></i><i></i></div>
+          <span>OMR_VISION_ENGINE :: LIVE SIM</span>
+          <span style="color:#34d399;">● LOCKED</span>
+        </div>
+        <canvas id="scanCanvas" width="460" height="540"></canvas>
+        <div class="scanner-footer">
+          <span id="scanStatus">ID: 042 · ALIGN: (-1, +2)px</span>
+          <span id="scanScore">40/40 · 99.9%</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4 Pillars absorbed from 门口易测 -->
+    <section id="pillars" class="reveal">
+      <div class="sec-head">
+        <div class="sec-tag">// ABSORBED FROM 门口易测</div>
+        <h2>四大光学阅卷核心精髓</h2>
+        <p>把成熟商业阅卷软件「稳、准、快、不乱判」的底层逻辑彻底拆解，并针对手机斜拍、手影与铅笔轻涂场景做了全面强化。</p>
+      </div>
+      <div class="pillars">
+        <div class="pillar">
+          <div class="pillar-idx">01 / FIDUCIAL</div>
+          <h3>结构化基准与亚像素矫正</h3>
+          <p>先锁定外黑框与 152/162/172/54mm 内部基准线，配合 IRLS 直线拟合与全分辨率 Sobel 亚像素角点精修，拉平任意斜拍透视。</p>
+        </div>
+        <div class="pillar">
+          <div class="pillar-idx">02 / SHADOW-FREE</div>
+          <h3>先去阴影，再判填涂</h3>
+          <p>将纸面光照作为独立背景层剥离。双侧谷值检测免疫单侧锐利阴影边，成对形态学闭运算擦除涂块且 0 px 边界光晕。</p>
+        </div>
+        <div class="pillar">
+          <div class="pillar-idx">03 / STROKE-FILTER</div>
+          <h3>抑制印刷细字与边框</h3>
+          <p>通过 3×3 灰度膨胀过滤方框边线与印刷字母 A/B/C/D/0-9，只保留大面积实心填涂信号，配合严格内缩核心区 ROI。</p>
+        </div>
+        <div class="pillar">
+          <div class="pillar-idx">04 / ZERO-SILENT-ERR</div>
+          <h3>整卷自适应与严格拒识</h3>
+          <p>1D Otsu 自动标定轻涂 HB 与重涂 2B 双峰阈值，结合 gap + ratio 双门控：模糊、空白、双选、极浅一律弹窗确认，零静默误判。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Smart HD Slider -->
+    <section id="smart-hd" class="reveal">
+      <div class="sec-head">
+        <div class="sec-tag">// ZERO-SHADOW SMART HD</div>
+        <h2>左右拖动，体验类扫描全能王零阴影归档</h2>
+        <p>模拟 55% 锐利对角线阴影与 5.5° 偏斜拍摄，直观对比原图与英批宝 `ApplySmartHdFilter` 输出效果。</p>
+      </div>
+      <div class="hd-wrap">
+        <div class="compare-box" id="compareBox">
+          <canvas id="compareCanvas" width="560" height="390"></canvas>
+          <div class="compare-labels">
+            <span class="badge-raw">原图 · 55% 锐利斜阴影</span>
+            <span class="badge-hd">智能高清 · 零阴影白底</span>
+          </div>
+        </div>
+        <div class="hd-info">
+          <h3>为什么成对形态学闭运算没有灰边？</h3>
+          <p>单用膨胀（Max）会让亮区白纸向暗区扩散形成灰边光晕；英批宝使用 <strong>Dilate(r=3) → Erode(r=3)</strong> 成对闭运算，精确把阴影边界拉回原位。</p>
+          <div class="formula-box">
+            bg = Median3x3(Erode(Dilate(src, r=3), r=3))<br />
+            out = SCurveLUT(clamp(src × 255 / max(bg, 30)))<br />
+            hd = UnsharpMask3x3(out)  // 2 px/mm 背景网格
+          </div>
+          <div class="hd-stats">
+            <div class="hd-stat"><b>252</b><span>亮区白纸均值</span></div>
+            <div class="hd-stat"><b>255</b><span>原阴影区白纸</span></div>
+            <div class="hd-stat"><b>Δ=3</b><span>残余阴影差值</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 24 OpenCV techniques matrix -->
+    <section id="engine" class="reveal">
+      <div class="sec-head">
+        <div class="sec-tag">// 24 OPENCV-GRADE ALGORITHMS</div>
+        <h2>纯 C# 零依赖视觉识别管线</h2>
+        <p>不依赖臃肿的外部运行时，24 项经典计算机视觉技巧全部原生编译进单个可执行文件，点击下方标签按阶段筛选。</p>
+      </div>
+      <div class="filter-tabs" id="filterTabs">
+        <button class="tab active" data-cat="all">全部 24 项</button>
+        <button class="tab" data-cat="detect">定位与去噪 (1-8)</button>
+        <button class="tab" data-cat="align">均衡与对齐 (9-15)</button>
+        <button class="tab" data-cat="gate">自适应与门控 (16-20)</button>
+        <button class="tab" data-cat="hd">智能高清 (21-24)</button>
+      </div>
+      <div class="algo-grid" id="algoGrid"></div>
+    </section>
+
+    <!-- Quantitative benchmarks -->
+    <section id="benchmarks" class="reveal">
+      <div class="sec-head">
+        <div class="sec-tag">// AUTOMATED BENCHMARKS</div>
+        <h2>四项严苛定量基准实测</h2>
+        <p>每一次核心算法迭代都必须通过自动化回归基准验收，拒绝“凭感觉调参”。</p>
+      </div>
+      <div class="bench-grid">
+        <div class="bench">
+          <div class="bench-head">
+            <span class="bench-name">BENCH1_SHADOW_SKEW</span>
+            <span class="pass">PASS ✓</span>
+          </div>
+          <p>55% 锐利对角线阴影 + 5.5° 旋转 + 暗木桌面 + 40 道选择题 + 三位学号 `042`。</p>
+          <div class="bar-bg"><div class="bar-fill" style="width:100%"></div></div>
+          <div class="bench-meta"><span>识别正确 40/40 · 学号 042</span><span>0 错 · 1202 ms</span></div>
+        </div>
+        <div class="bench">
+          <div class="bench-head">
+            <span class="bench-name">BENCH2_SMART_HD</span>
+            <span class="pass">PASS ✓</span>
+          </div>
+          <p>对比智能高清 A4 输出图（1680×2376）亮区纸面与原 55% 阴影区纸面均值。</p>
+          <div class="bar-bg"><div class="bar-fill" style="width:98.8%"></div></div>
+          <div class="bench-meta"><span>亮区 252 · 原阴影区 255</span><span>残余差值 Δ = 3</span></div>
+        </div>
+        <div class="bench">
+          <div class="bench-head">
+            <span class="bench-name">BENCH3_GATING</span>
+            <span class="pass">PASS ✓</span>
+          </div>
+          <p>同张答卷注入 Q5 空白、Q12 双选（A+C）、Q25 极浅涂痕，检验异常拦截与零误判。</p>
+          <div class="bar-bg"><div class="bar-fill" style="width:100%"></div></div>
+          <div class="bench-meta"><span>3/3 异常全拦截 · 其余 37/37 全对</span><span>静默误判 = 0</span></div>
+        </div>
+        <div class="bench">
+          <div class="bench-head">
+            <span class="bench-name">BENCH4_BLUR</span>
+            <span class="pass">PASS ✓</span>
+          </div>
+          <p>注入严重失焦模糊（8× 降采样再双线性拉回），验证清晰度拒识门控。</p>
+          <div class="bar-bg"><div class="bar-fill" style="width:100%"></div></div>
+          <div class="bench-meta"><span>Laplacian 方差拦截成功</span><span>自动提示重对焦</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pipeline -->
+    <section class="reveal">
+      <div class="sec-head">
+        <div class="sec-tag">// END-TO-END WORKFLOW</div>
+        <h2>从手机举起，到打印红笔留痕</h2>
+      </div>
+      <div class="pipeline">
+        <div class="step"><b>STEP 01</b><h4>竖版 A4 取景</h4><p>HTTPS 7666 端口手机直连无感连扫</p></div>
+        <div class="step"><b>STEP 02</b><h4>模糊与外框锁定</h4><p>Laplacian + 双侧谷值抗阴影定位</p></div>
+        <div class="step"><b>STEP 03</b><h4>亚像素矫正去影</h4><p>Sobel 精修 + 形态学闭运算均衡</p></div>
+        <div class="step"><b>STEP 04</b><h4>OMR 极速出分</h4><p>40 题与学号即时识别，异常弹窗确认</p></div>
+        <div class="step"><b>STEP 05</b><h4>AI 4 路并发批改</h4><p>填空定位错因，作文给评语与预估分</p></div>
+        <div class="step"><b>STEP 06</b><h4>高清与留痕 PDF</h4><p>智能高清归档 + 红笔批量双面打印</p></div>
+      </div>
+    </section>
+
+    <!-- Full-stack features -->
+    <section id="features" class="reveal">
+      <div class="sec-head">
+        <div class="sec-tag">// FULL-STACK FEATURES</div>
+        <h2>不只是扫描识别，更是完整教学闭环</h2>
+      </div>
+      <div class="feat-grid">
+        <div class="feat">
+          <div class="feat-ico">AI</div>
+          <h3>DeepSeek 4 路并发精批</h3>
+          <p>自动拆题生成标准答案与矢量答题卡；主观题支持 4 路并发批改，填空题逐空指出错处，作文输出评语与预估分。</p>
+        </div>
+        <div class="feat">
+          <div class="feat-ico">PDF</div>
+          <h3>红笔留痕批注 PDF</h3>
+          <p>为每位学生自动生成可打印留痕报告，支持教师自定义批注、按学号/排名批量合并打印（双面防串页）与 ZIP 打包。</p>
+        </div>
+        <div class="feat">
+          <div class="feat-ico">TLS</div>
+          <h3>局域网受信任 HTTPS</h3>
+          <p>内置本机根证书与 800 天 iOS 兼容叶证书，电脑 8666 与手机扫描 7666 全程 HTTPS 加密，账号密码登录自动记住。</p>
+        </div>
+        <div class="feat">
+          <div class="feat-ico">DOC</div>
+          <h3>全格式试卷解析</h3>
+          <p>纯 C# 原生解析 MS-DOC（OLE2）、`.docx`、`.pdf`、`.txt`，并支持佳能 IJ Scan 扫描教师手写参考答案。</p>
+        </div>
+        <div class="feat">
+          <div class="feat-ico">OMR</div>
+          <h3>矩形标准矢量答题卡</h3>
+          <p>自动生成清晰矢量 PDF，无冗余考场提示；填空横线按答案长度智能并排，非选择题区域支持可视化自由编辑。</p>
+        </div>
+        <div class="feat">
+          <div class="feat-ico">OPS</div>
+          <h3>5 分钟断连看门狗</h3>
+          <p>零窗口独立守护进程每 5 分钟巡检本地端口与隧道 `/ready` 健康状态，掉线分级自愈，保障稳定运行。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom CTA -->
+    <section class="reveal">
+      <div class="cta-panel">
+        <h2>本地部署 · 数据私有 · 开源透明</h2>
+        <p>所有成绩、花名册与高清答题卡均安全保存在本地电脑，不经第三方网盘留存。访问 GitHub 仓库查看完整源码与历代版本演进。</p>
+        <div class="btn-row" style="justify-content:center;margin-bottom:0;">
+          <a class="btn btn-primary" href="https://github.com/zhao09788-cmd/yingpibao/releases/tag/v12" target="_blank" rel="noopener">前往 v12 Release</a>
+          <a class="btn btn-ghost" href="https://github.com/zhao09788-cmd/yingpibao" target="_blank" rel="noopener">Star & 浏览源码</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container foot">
+      <span>© 2026 英批宝（YingPiBao）· 本地优先智能阅卷工具</span>
+      <span>
+        <a href="https://github.com/zhao09788-cmd/yingpibao" target="_blank" rel="noopener">GitHub 仓库</a>
+        &nbsp;·&nbsp;
+        <a href="https://github.com/zhao09788-cmd/yingpibao/releases" target="_blank" rel="noopener">版本日志</a>
+      </span>
+    </div>
+  </footer>
+
+  <script>
+    // 1. Render 24 OpenCV-grade techniques with filter tabs
+    const ALGOS = [
+      { id: "01", cat: "detect", title: "2200px 高清采样", desc: "手机端采集上限提升至 2200px，连扫间隔 720ms，确保小字号方框边缘锐利。" },
+      { id: "02", cat: "detect", title: "3×3 高斯去噪", desc: "二值化前平滑传感器噪点，减少暗光环境下虚假黑色碎片。" },
+      { id: "03", cat: "detect", title: "Laplacian 清晰度门控", desc: "实时计算方差，低于阈值立即拦截失焦模糊帧并提示重新对焦。" },
+      { id: "04", cat: "detect", title: "双侧谷值抗阴影外框检测", desc: "只响应两侧均为亮纸的黑框线，数学上对任意深度单侧锐利阴影响应为 0。" },
+      { id: "05", cat: "detect", title: "双敏感度 Bradley 积分图", desc: "t=0.14 / 0.09 / 0.22 多级自适应阈值兜底，应对极端低对比度纸面。" },
+      { id: "06", cat: "detect", title: "3×3 形态学闭运算", desc: "自动弥合折痕、反光造成的细小断框，保障外框连通域完整。" },
+      { id: "07", cat: "detect", title: "IRLS 鲁棒四边直线拟合", desc: "截取每条边 15%–85% 中段并迭代降权离群点，精准求交四角。" },
+      { id: "08", cat: "detect", title: "Sobel 亚像素角点精修", desc: "在全分辨率原图上沿法线搜索最大梯度，将透视角点误差压缩至亚像素级。" },
+      { id: "09", cat: "align", title: "形态学闭运算背景除法", desc: "Dilate(r=4)→Erode(r=4)+3×3 中值，抹平锐利阴影且无光晕、不掏空涂块。" },
+      { id: "10", cat: "align", title: "双线性透视重采样", desc: "按物理毫米坐标映射 10 px/mm 标准正射画布，保留完整灰度层次。" },
+      { id: "11", cat: "align", title: "多线仿射内部基准校准", desc: "追踪 152/162/172mm 竖线与 54mm 横线，同步求解 (dx, dy, sx, sy)。" },
+      { id: "12", cat: "align", title: "整行整列投影微对齐", desc: "利用所有方框印刷边框做整体投影寻峰，吸收打印缩放微误差。" },
+      { id: "13", cat: "align", title: "3×3 灰度膨胀细字抑制", desc: "抹除方框内印刷字母 A/B/C/D/0-9 与细线，完整保留实心铅笔/水笔涂块。" },
+      { id: "14", cat: "align", title: "严格内缩核心区 ROI", desc: "仅采样 ±1.7mm × ±0.65mm 内核区域，彻底避开外框印刷边线干扰。" },
+      { id: "15", cat: "align", title: "局部白基准与均衡加权", desc: "框外环带 85 分位白纸基准 + 左右半区覆盖均衡度，防止边角污渍误判。" },
+      { id: "16", cat: "gate", title: "整卷 1D Otsu 双峰标定", desc: "汇总全卷所有选项得分动态求阈值，自适应轻涂 HB 与重涂 2B。" },
+      { id: "17", cat: "gate", title: "非最大中位数空白基线", desc: "对每题其余未选框取中位数作为本行空底，消除局部纸质差异。" },
+      { id: "18", cat: "gate", title: "五维多特征融合打分", desc: "结合去字形态学占比/均值、原始暗度占比/均值与左右覆盖均衡度。" },
+      { id: "19", cat: "gate", title: "gap + ratio 双门控拒识", desc: "空白、双选、未擦净、极浅涂卡全部标记待确认，实现 0 静默误判。" },
+      { id: "20", cat: "gate", title: "全局边框黑度参考校准", desc: "动态提取上下粗黑框黑度作为整卷暗度基准，兼容不同打印机碳粉浓度。" },
+      { id: "21", cat: "hd", title: "2 px/mm 高密背景网格", desc: "背景估算分辨率加密至 420×594，紧密贴合小面积手指与手机投影。" },
+      { id: "22", cat: "hd", title: "成对闭运算 + 保边中值", desc: "Dilate(r=3)→Erode(r=3) 配 3×3 中值，消除锐利阴影边界灰边光晕。" },
+      { id: "23", cat: "hd", title: "逐通道浮点除法归一化", desc: "B/G/R 三通道独立除背景并拉伸至白纸亮度，保留真实红蓝墨迹色相。" },
+      { id: "24", cat: "hd", title: "S 曲线加深与 USM 锐化", desc: "纯白纸面截断 + 浅铅笔加深 LUT + 3×3 锐化，输出媲美扫描全能王成片。" }
+    ];
+    const catNames = { detect: "定位与去噪", align: "均衡与对齐", gate: "自适应与门控", hd: "智能高清" };
+    const algoGrid = document.getElementById("algoGrid");
+    algoGrid.innerHTML = ALGOS.map(a => `
+      <div class="algo" data-cat="${a.cat}">
+        <div class="algo-top">
+          <span class="algo-id">#${a.id}</span>
+          <span class="algo-cat">${catNames[a.cat]}</span>
+        </div>
+        <h4>${a.title}</h4>
+        <p>${a.desc}</p>
+      </div>
+    `).join("");
+
+    document.getElementById("filterTabs").addEventListener("click", (e) => {
+      const btn = e.target.closest(".tab");
+      if (!btn) return;
+      document.querySelectorAll("#filterTabs .tab").forEach(t => t.classList.remove("active"));
+      btn.classList.add("active");
+      const cat = btn.dataset.cat;
+      document.querySelectorAll("#algoGrid .algo").forEach(el => {
+        el.classList.toggle("hidden", cat !== "all" && el.dataset.cat !== cat);
+      });
+    });
+
+    // 2. Live OMR Scanner Animation on Hero Canvas
+    const scanCanvas = document.getElementById("scanCanvas");
+    const sctx = scanCanvas.getContext("2d");
+    let scanT = 0;
+    const mockAns = [0,2,1,3,2,0,1,2,3,1, 2,1,0,3,0,2,3,1,0,2, 1,3,2,0,1,3,2,0,2,1];
+    function drawScanner() {
+      const W = scanCanvas.width, H = scanCanvas.height;
+      sctx.clearRect(0, 0, W, H);
+      sctx.fillStyle = "#080d1a";
+      sctx.fillRect(0, 0, W, H);
+
+      // Paper sheet
+      const px = 42, py = 46, pw = W - 84, ph = H - 92;
+      sctx.save();
+      sctx.fillStyle = "#f4f6f9";
+      sctx.shadowColor = "rgba(34,211,238,0.2)";
+      sctx.shadowBlur = 24;
+      sctx.fillRect(px, py, pw, ph);
+      sctx.restore();
+
+      // Header lines
+      sctx.fillStyle = "#0f172a";
+      sctx.font = "bold 16px sans-serif";
+      sctx.fillText("English Unit Test · Answer Sheet", px + 56, py + 34);
+      sctx.fillStyle = "#475569";
+      sctx.font = "11px monospace";
+      sctx.fillText("CLASS: _________    NAME:", px + 26, py + 60);
+
+      // Outer black frame
+      const fx = px + 20, fy = py + 76, fw = pw - 40, fh = 198;
+      sctx.strokeStyle = "#0f172a";
+      sctx.lineWidth = 3;
+      sctx.strokeRect(fx, fy, fw, fh);
+
+      // Student ID divider
+      const idX = fx + fw - 66;
+      sctx.lineWidth = 1.2;
+      sctx.strokeStyle = "#354356";
+      sctx.beginPath();
+      sctx.moveTo(idX, fy); sctx.lineTo(idX, fy + 168);
+      sctx.moveTo(idX + 22, fy); sctx.lineTo(idX + 22, fy + 168);
+      sctx.moveTo(idX + 44, fy); sctx.lineTo(idX + 44, fy + 168);
+      sctx.moveTo(idX, fy + 168); sctx.lineTo(fx + fw, fy + 168);
+      sctx.stroke();
+
+      // Laser sweep line position
+      const sweepY = fy + ((Math.sin(scanT) * 0.5 + 0.5) * (fh + 180));
+
+      // Draw ID bubbles (042)
+      const idDigits = [0, 4, 2];
+      for (let c = 0; c < 3; c++) {
+        for (let d = 0; d < 10; d++) {
+          const bx = idX + c * 22 + 5;
+          const by = fy + 8 + d * 15.6;
+          const filled = idDigits[c] === d;
+          sctx.fillStyle = filled ? "#111827" : "transparent";
+          sctx.strokeStyle = "#94a3b8";
+          sctx.lineWidth = 0.8;
+          sctx.fillRect(bx, by, 12, 7.5);
+          sctx.strokeRect(bx, by, 12, 7.5);
+          if (filled && sweepY > by) {
+            sctx.strokeStyle = "#10b981";
+            sctx.lineWidth = 1.4;
+            sctx.strokeRect(bx - 2, by - 2, 16, 11.5);
+          }
+        }
+      }
+
+      // Draw 30 mock choice questions (3 cols x 10 rows)
+      for (let i = 0; i < 30; i++) {
+        const col = Math.floor(i / 10);
+        const row = i % 10;
+        const qx = fx + 10 + col * 86;
+        const qy = fy + 14 + row * 18;
+        sctx.fillStyle = "#354356";
+        sctx.font = "9px monospace";
+        sctx.fillText(String(i + 1).padStart(2, " "), qx, qy + 6);
+        for (let o = 0; o < 4; o++) {
+          const bx = qx + 15 + o * 16;
+          const filled = mockAns[i] === o;
+          sctx.fillStyle = filled ? "#111827" : "transparent";
+          sctx.strokeStyle = "#94a3b8";
+          sctx.lineWidth = 0.7;
+          sctx.fillRect(bx, qy, 11.5, 6.5);
+          sctx.strokeRect(bx, qy, 11.5, 6.5);
+          if (filled && sweepY > qy) {
+            sctx.strokeStyle = "#06b6d4";
+            sctx.lineWidth = 1.4;
+            sctx.strokeRect(bx - 1.5, qy - 1.5, 14.5, 9.5);
+          }
+        }
+      }
+
+      // Subjective lines
+      sctx.fillStyle = "#0f172a";
+      sctx.font = "bold 11px sans-serif";
+      sctx.fillText("II. Read and Write (DeepSeek 4-Way)", fx, fy + fh + 28);
+      sctx.strokeStyle = "#cbd5e1";
+      sctx.lineWidth = 1;
+      for (let l = 0; l < 5; l++) {
+        const ly = fy + fh + 48 + l * 22;
+        sctx.beginPath(); sctx.moveTo(fx, ly); sctx.lineTo(fx + fw, ly); sctx.stroke();
+      }
+      // Subtle AI highlight box when laser passes subjective area
+      if (sweepY > fy + fh + 10) {
+        sctx.fillStyle = "rgba(99, 102, 241, 0.12)";
+        sctx.strokeStyle = "rgba(99, 102, 241, 0.75)";
+        sctx.lineWidth = 1.5;
+        sctx.fillRect(fx - 4, fy + fh + 14, fw + 8, 134);
+        sctx.strokeRect(fx - 4, fy + fh + 14, fw + 8, 134);
+      }
+
+      // Glowing corner fiducial locks
+      const corners = [[fx, fy], [fx + fw, fy], [fx + fw, fy + fh], [fx, fy + fh]];
+      sctx.strokeStyle = "#22d3ee";
+      sctx.lineWidth = 3;
+      corners.forEach(([cx, cy], idx) => {
+        const dx = idx === 1 || idx === 2 ? -16 : 16;
+        const dy = idx >= 2 ? -16 : 16;
+        sctx.beginPath();
+        sctx.moveTo(cx + dx, cy); sctx.lineTo(cx, cy); sctx.lineTo(cx, cy + dy);
+        sctx.stroke();
+        sctx.fillStyle = "#10b981";
+        sctx.beginPath(); sctx.arc(cx, cy, 3.2, 0, Math.PI * 2); sctx.fill();
+      });
+
+      // Sweeping laser beam
+      const grad = sctx.createLinearGradient(0, sweepY - 26, 0, sweepY + 4);
+      grad.addColorStop(0, "rgba(34,211,238,0)");
+      grad.addColorStop(1, "rgba(34,211,238,0.42)");
+      sctx.fillStyle = grad;
+      sctx.fillRect(px - 6, sweepY - 26, pw + 12, 26);
+      sctx.strokeStyle = "#22d3ee";
+      sctx.lineWidth = 2;
+      sctx.beginPath();
+      sctx.moveTo(px - 10, sweepY);
+      sctx.lineTo(px + pw + 10, sweepY);
+      sctx.stroke();
+
+      scanT += 0.022;
+      requestAnimationFrame(drawScanner);
+    }
+    drawScanner();
+
+    // 3. Interactive Before/After Shadow Removal Slider
+    const cmpCanvas = document.getElementById("compareCanvas");
+    const cctx = cmpCanvas.getContext("2d");
+    const cmpBox = document.getElementById("compareBox");
+    let split = 0.52;
+
+    function drawSheetLayer(isHd) {
+      const W = cmpCanvas.width, H = cmpCanvas.height;
+      const off = document.createElement("canvas");
+      off.width = W; off.height = H;
+      const ctx = off.getContext("2d");
+      ctx.fillStyle = isHd ? "#ffffff" : "#f3efe6";
+      ctx.fillRect(0, 0, W, H);
+
+      // Border + sample OMR + handwriting
+      ctx.strokeStyle = isHd ? "#0f172a" : "#333333";
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(28, 28, W - 56, H - 56);
+
+      ctx.fillStyle = isHd ? "#020617" : "#2b2b2b";
+      ctx.font = "bold 20px sans-serif";
+      ctx.fillText("English Mid-Term Answer Sheet", 56, 72);
+      ctx.font = "13px monospace";
+      ctx.fillText("Class: ________   Name: ________   ID: 042", 56, 102);
+
+      // Draw bubbles
+      for (let r = 0; r < 6; r++) {
+        const y = 132 + r * 30;
+        ctx.fillStyle = isHd ? "#0f172a" : "#333";
+        ctx.font = "12px monospace";
+        ctx.fillText(String(r + 1).padStart(2, "0"), 56, y + 11);
+        for (let c = 0; c < 4; c++) {
+          const x = 86 + c * 42;
+          const filled = ((r + c) % 4 === 1);
+          ctx.fillStyle = filled ? (isHd ? "#05070d" : "#262626") : "transparent";
+          ctx.strokeStyle = isHd ? "#64748b" : "#777";
+          ctx.lineWidth = 1.1;
+          ctx.fillRect(x, y, 28, 13);
+          ctx.strokeRect(x, y, 28, 13);
+        }
+      }
+
+      // Draw right side fill-in blanks
+      ctx.fillStyle = isHd ? "#0f172a" : "#333";
+      ctx.font = "bold 14px sans-serif";
+      ctx.fillText("Fill in the blanks", 290, 142);
+      const words = ["1. lived", "2. couldn't", "3. danger", "4. flying", "5. happily"];
+      words.forEach((wd, i) => {
+        const y = 178 + i * 34;
+        ctx.strokeStyle = isHd ? "#354356" : "#666";
+        ctx.beginPath(); ctx.moveTo(290, y); ctx.lineTo(500, y); ctx.stroke();
+        ctx.fillStyle = isHd ? "#1d4ed8" : "#2a3f66";
+        ctx.font = "italic 18px Georgia, serif";
+        ctx.fillText(wd, 310, y - 6);
+      });
+
+      if (!isHd) {
+        // Sharp 55% diagonal shadow across right/bottom half
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(W * 0.36, 0);
+        ctx.lineTo(W, 0);
+        ctx.lineTo(W, H);
+        ctx.lineTo(W * 0.14, H);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(18, 22, 28, 0.54)";
+        ctx.fill();
+        ctx.restore();
+      }
+      return off;
+    }
+
+    const rawLayer = drawSheetLayer(false);
+    const hdLayer = drawSheetLayer(true);
+
+    function renderCompare() {
+      const W = cmpCanvas.width, H = cmpCanvas.height;
+      const sx = Math.round(W * split);
+      cctx.clearRect(0, 0, W, H);
+      cctx.drawImage(rawLayer, 0, 0);
+      cctx.save();
+      cctx.beginPath();
+      cctx.rect(sx, 0, W - sx, H);
+      cctx.clip();
+      cctx.drawImage(hdLayer, 0, 0);
+      cctx.restore();
+
+      // Divider handle
+      cctx.strokeStyle = "#22d3ee";
+      cctx.lineWidth = 2.5;
+      cctx.beginPath(); cctx.moveTo(sx, 0); cctx.lineTo(sx, H); cctx.stroke();
+      cctx.fillStyle = "#0b1220";
+      cctx.beginPath(); cctx.arc(sx, H / 2, 16, 0, Math.PI * 2); cctx.fill();
+      cctx.strokeStyle = "#22d3ee";
+      cctx.stroke();
+      cctx.fillStyle = "#67e8f9";
+      cctx.font = "bold 12px monospace";
+      cctx.textAlign = "center";
+      cctx.textBaseline = "middle";
+      cctx.fillText("<>", sx, H / 2);
+      cctx.textAlign = "start";
+    }
+    renderCompare();
+
+    let dragging = false;
+    function updateSplit(clientX) {
+      const rect = cmpCanvas.getBoundingClientRect();
+      split = Math.max(0.08, Math.min(0.92, (clientX - rect.left) / rect.width));
+      renderCompare();
+    }
+    cmpBox.addEventListener("pointerdown", (e) => { dragging = true; updateSplit(e.clientX); });
+    window.addEventListener("pointermove", (e) => { if (dragging) updateSplit(e.clientX); });
+    window.addEventListener("pointerup", () => { dragging = false; });
+
+    // 4. Scroll reveal
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach(en => { if (en.isIntersecting) en.target.classList.add("in"); });
+    }, { threshold: 0.12 });
+    document.querySelectorAll(".reveal").forEach(el => io.observe(el));
+  </script>
+</body>
+</html>

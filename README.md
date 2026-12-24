@@ -2,6 +2,8 @@
 
 面向小学英语老师的本地部署自动改卷网页工具。
 
+- **科技感宣传主页（GitHub Pages）**：https://zhao09788-cmd.github.io/yingpibao/
+
 ## 版本记录
 
 ### v12（当前）
