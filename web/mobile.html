@@ -816,7 +816,7 @@
               if (!autoMode || scanBusy || pausedForModal) return;
               if (Date.now() < cooldownUntil) return;
               captureAndSend(false);
-            }, 900);
+            }, 720);
           })
           .catch(function (err) {
             tip.textContent = "无法开启摄像头（" + (err.name || "权限受限") + "），可点「相册/拍照」";
@@ -854,7 +854,7 @@
         var video = document.getElementById("cam-video");
         if (!video || !video.videoWidth || !video.videoHeight) return;
         var canvas = document.getElementById("cam-canvas");
-        var maxSide = 2000;
+        var maxSide = 2200;
         var vw = video.videoWidth;
         var vh = video.videoHeight;
         var scale = Math.min(1, maxSide / Math.max(vw, vh));

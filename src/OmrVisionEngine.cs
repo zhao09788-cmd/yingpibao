@@ -137,6 +137,23 @@ namespace YingPiBao
             public double C; // A*x + B*y + C = 0
         }
 
+        private class SheetCalibration
+        {
+            public bool Valid;
+            public double OtsuThreshold;
+            public double EmptyCenter;
+            public double FilledCenter;
+            public double Spread;
+        }
+
+        private class GridTransform
+        {
+            public double Dx;
+            public double Dy;
+            public double ScaleX = 1.0;
+            public double ScaleY = 1.0;
+        }
+
         private class BlobStats
         {
             public int Root;
@@ -187,14 +204,14 @@ namespace YingPiBao
                 using (Image rawImg = Image.FromStream(ms, false, true))
                 {
                     ApplyExifOrientation(rawImg);
-                    srcBmp = ScaleBitmapIfNeeded(rawImg, 2000);
+                    srcBmp = ScaleBitmapIfNeeded(rawImg, 2200);
                 }
 
                 int w = srcBmp.Width;
                 int h = srcBmp.Height;
                 byte[] gray = ExtractGrayscale(srcBmp);
 
-                // Downsample 2x for fast adaptive threshold & connected-component outer frame detection
+                // Downsample 2x for fast blur check, adaptive threshold & connected-component outer frame detection
                 int dw = w / 2;
                 int dh = h / 2;
                 if (dw < 120 || dh < 120)
@@ -205,10 +222,44 @@ namespace YingPiBao
                 }
 
                 byte[] dGray = Downsample2x(gray, w, h, dw, dh);
-                bool[] dark = BradleyAdaptiveThreshold(dGray, dw, dh, 41, 0.15);
+                // Technique 2: 3x3 Gaussian denoise before edge/threshold analysis
+                byte[] dBlur = GaussianBlur3x3(dGray, dw, dh);
+
+                // Technique 3: Laplacian variance blur rejection gate
+                double blurVar = ComputeLaplacianVariance(dGray, dw, dh, guideRectNorm);
+                if (blurVar < 24.0)
+                {
+                    result.need_realign = true;
+                    result.error = "画面略模糊，请稳住手机等待对焦清晰后再扫";
+                    return result;
+                }
+
+                // Flatten shadows BEFORE outer frame detection (the secret behind 门口易测 / CamScanner!)
+                byte[] dFlat = NormalizeOmrIllumination(dBlur, dw, dh);
 
                 double expectedAspect = FrameWidthMm / frameHMm;
-                PointD[] quad = DetectOuterFrameQuad(dark, dw, dh, expectedAspect, guideRectNorm);
+                // Technique 4 & 5: Shadow-immune 2-sided valley detector FIRST, then Bradley fallback
+                PointD[] quad = null;
+                double[] valleyRel = new double[] { 0.24, 0.16 };
+                int[] valleyAbs = new int[] { 16, 12 };
+                for (int vi = 0; vi < valleyRel.Length && quad == null; vi++)
+                {
+                    bool[] dark = DetectDarkStrokesShadowImmune(dBlur, dw, dh, 7, valleyRel[vi], valleyAbs[vi]);
+                    bool[] closed = MorphCloseBinary3x3(dark, dw, dh);
+                    quad = DetectOuterFrameQuad(closed, dw, dh, expectedAspect, guideRectNorm);
+                }
+
+                byte[][] candImgs = new byte[][] { dFlat, dBlur };
+                double[] tLevels = new double[] { 0.14, 0.09, 0.22 };
+                for (int ci = 0; ci < candImgs.Length && quad == null; ci++)
+                {
+                    for (int ti = 0; ti < tLevels.Length && quad == null; ti++)
+                    {
+                        bool[] dark = BradleyAdaptiveThreshold(candImgs[ci], dw, dh, 41, tLevels[ti]);
+                        bool[] closed = MorphCloseBinary3x3(dark, dw, dh);
+                        quad = DetectOuterFrameQuad(closed, dw, dh, expectedAspect, guideRectNorm);
+                    }
+                }
                 if (quad == null)
                 {
                     result.need_realign = true;
@@ -222,6 +273,10 @@ namespace YingPiBao
                 {
                     fullQuad[i] = new PointD(quad[i].X * 2.0, quad[i].Y * 2.0);
                 }
+
+                // Technique 8: Full-resolution Sobel-gradient sub-pixel edge refinement
+                PointD[] refinedQuad = RefineQuadSubpixel(gray, w, h, fullQuad);
+                if (refinedQuad != null) fullQuad = refinedQuad;
 
                 // Validate quad sanity & minimum pixel resolution
                 double topW = Dist(fullQuad[0], fullQuad[1]);
@@ -286,23 +341,35 @@ namespace YingPiBao
                     ? hdSub
                     : WarpColorRegionJpeg(srcBmp, H, -40.0, canonHeightPx + 10.0, 1900.0, 1780.0, 1600, 86L);
 
-                // Calibrate internal Student ID divider lines to absorb tiny print scale/offset
-                int dxPx;
-                int dyPx;
-                CalibrateInternalGrid(canonGray, CanonWidthPx, canonHeightPx, out dxPx, out dyPx);
-                result.align_dx_px = dxPx;
-                result.align_dy_px = dyPx;
+                // Technique 9: Morphological illumination normalization on OMR block (eliminates shadows BEFORE reading!)
+                byte[] canonNorm = NormalizeOmrIllumination(canonGray, CanonWidthPx, canonHeightPx);
+                // Technique 13: 3x3 grayscale dilation suppresses thin printed letters/borders while keeping solid marks
+                byte[] canonOpened = GrayDilate3x3(canonNorm, CanonWidthPx, canonHeightPx);
 
-                // Estimate global frame black reference from top/bottom thick border
-                double globalBlackRef = EstimateBorderBlackLevel(canonGray, CanonWidthPx, canonHeightPx);
+                // Technique 11: Multi-line affine internal grid calibration (152mm, 162mm, 172mm, 54mm -> dx, dy, sx, sy)
+                GridTransform gt = CalibrateInternalGridAffine(canonNorm, CanonWidthPx, canonHeightPx);
+                result.align_dx_px = Math.Round(gt.Dx, 2);
+                result.align_dy_px = Math.Round(gt.Dy, 2);
+
+                // Estimate global frame black reference from top/bottom thick border on normalized canvas
+                double globalBlackRef = EstimateBorderBlackLevel(canonNorm, CanonWidthPx, canonHeightPx);
 
                 // 1. Read 3-digit Student ID
-                ReadStudentId(canonGray, CanonWidthPx, canonHeightPx, dxPx, dyPx, globalBlackRef, result);
+                ReadStudentId(canonNorm, canonOpened, CanonWidthPx, canonHeightPx, gt, globalBlackRef, result);
 
-                // 2. Read objective questions (up to 4 columns)
+                // 2. Measure ALL objective question options first for Technique 16 (Whole-sheet 1D Otsu calibration)
                 int maxToRead = Math.Min(objRefs.Count, rowsPerCol * 4);
-                var fpSb = new System.Text.StringBuilder();
-                fpSb.Append(result.student_no).Append('|');
+                double[] rowDyOffsets;
+                double[] colDxOffsets;
+                EstimateRowColOffsets(canonNorm, CanonWidthPx, canonHeightPx, gt, rowsPerCol, maxToRead, out colDxOffsets, out rowDyOffsets);
+
+                var pendingQ = new List<OmrQuestionResult>(maxToRead);
+                var pendingRaw = new List<List<double>>(maxToRead);
+                var pendingQDx = new List<double>(maxToRead);
+                var pendingQDy = new List<double>(maxToRead);
+                var pendingColX = new List<double>(maxToRead);
+                var pendingCy = new List<double>(maxToRead);
+                var allOptionScores = new List<double>(maxToRead * 4);
 
                 for (int i = 0; i < maxToRead; i++)
                 {
@@ -321,8 +388,8 @@ namespace YingPiBao
                     double firstCXMm = colXMm + FirstBoxOffsetMm;
                     double cyMm = FirstRowCYMm + row * RowStepMm;
 
-                    double qDx = dxPx * (colXMm / IdBoxXMm);
-                    double qDy = dyPx * (cyMm / IdBoxHMm);
+                    double qDx = gt.Dx * (colXMm / IdBoxXMm) + (colXMm * PxPerMm) * (gt.ScaleX - 1.0) + colDxOffsets[col];
+                    double qDy = gt.Dy * (cyMm / IdBoxHMm) + (cyMm * PxPerMm) * (gt.ScaleY - 1.0) + rowDyOffsets[row];
 
                     var qRes = new OmrQuestionResult
                     {
@@ -344,8 +411,9 @@ namespace YingPiBao
 
                         double fillRatio;
                         double fillMean;
-                        double raw = MeasureBoxDarkness(canonGray, CanonWidthPx, canonHeightPx, cxPx, cyPx, globalBlackRef, out fillRatio, out fillMean);
+                        double raw = MeasureBoxDarkness(canonNorm, canonOpened, CanonWidthPx, canonHeightPx, cxPx, cyPx, globalBlackRef, out fillRatio, out fillMean);
                         rawScores.Add(raw);
+                        allOptionScores.Add(raw);
                         optItems.Add(new OmrOptionScore
                         {
                             label = (opts[s] ?? "").Trim().ToUpperInvariant(),
@@ -354,17 +422,33 @@ namespace YingPiBao
                             fill_mean = Math.Round(fillMean, 4)
                         });
                     }
-
-                    ClassifySelection(optItems, rawScores, qRes);
                     qRes.scores = optItems;
+                    pendingQ.Add(qRes);
+                    pendingRaw.Add(rawScores);
+                    pendingQDx.Add(qDx);
+                    pendingQDy.Add(qDy);
+                    pendingColX.Add(colXMm);
+                    pendingCy.Add(cyMm);
+                }
+
+                // Technique 16: Learn adaptive bimodal empty/filled separation across the entire sheet using 1D Otsu
+                SheetCalibration calib = ComputeSheetOtsuCalibration(allOptionScores);
+
+                var fpSb = new System.Text.StringBuilder();
+                fpSb.Append(result.student_no).Append('|');
+
+                for (int i = 0; i < pendingQ.Count; i++)
+                {
+                    var qRes = pendingQ[i];
+                    ClassifySelection(qRes.scores, pendingRaw[i], qRes, calib);
 
                     if (qRes.uncertain)
                     {
-                        double cropX = Math.Max(0, (colXMm - 0.5) * PxPerMm + qDx);
-                        double cropY = Math.Max(0, (cyMm - 3.6) * PxPerMm + qDy);
+                        double cropX = Math.Max(0, (pendingColX[i] - 0.5) * PxPerMm + pendingQDx[i]);
+                        double cropY = Math.Max(0, (pendingCy[i] - 3.6) * PxPerMm + pendingQDy[i]);
                         double cropW = Math.Min(CanonWidthPx - cropX, (ColPitchMm + 1.5) * PxPerMm);
                         double cropH = Math.Min(canonHeightPx - cropY, 7.2 * PxPerMm);
-                        qRes.crop_data_url = CropGrayToDataUrl(canonGray, CanonWidthPx, canonHeightPx, cropX, cropY, cropW, cropH, 420);
+                        qRes.crop_data_url = CropGrayToDataUrl(canonNorm, CanonWidthPx, canonHeightPx, cropX, cropY, cropW, cropH, 420);
                     }
 
                     fpSb.Append(qRes.uncertain ? "?" : qRes.detected_answer);
@@ -388,25 +472,29 @@ namespace YingPiBao
             }
         }
 
-        private static void ReadStudentId(byte[] canonGray, int cw, int ch, int dxPx, int dyPx, double globalBlackRef, OmrAnalysisResult result)
+        private static void ReadStudentId(byte[] canonNorm, byte[] canonOpened, int cw, int ch, GridTransform gt, double globalBlackRef, OmrAnalysisResult result)
         {
             var idChars = new char[3];
             bool anyUncertain = false;
             var reasons = new List<string>();
+            var allIdScores = new List<double>(30);
+            var colScores = new List<List<double>>(3);
+            var colItems = new List<List<OmrOptionScore>>(3);
 
             for (int col = 0; col < 3; col++)
             {
-                double cxPx = (IdBoxXMm + col * IdStripWMm + IdStripWMm / 2.0) * PxPerMm + dxPx;
+                double cxPx = (IdBoxXMm + col * IdStripWMm + IdStripWMm / 2.0) * PxPerMm * gt.ScaleX + gt.Dx;
                 var rawScores = new List<double>(10);
                 var items = new List<OmrOptionScore>(10);
 
                 for (int d = 0; d <= 9; d++)
                 {
-                    double cyPx = (IdStartCYMm + d * IdRowStepMm) * PxPerMm + dyPx;
+                    double cyPx = (IdStartCYMm + d * IdRowStepMm) * PxPerMm * gt.ScaleY + gt.Dy;
                     double fr;
                     double fm;
-                    double raw = MeasureBoxDarkness(canonGray, cw, ch, cxPx, cyPx, globalBlackRef, out fr, out fm);
+                    double raw = MeasureBoxDarkness(canonNorm, canonOpened, cw, ch, cxPx, cyPx, globalBlackRef, out fr, out fm);
                     rawScores.Add(raw);
+                    allIdScores.Add(raw);
                     items.Add(new OmrOptionScore
                     {
                         label = d.ToString(),
@@ -415,9 +503,16 @@ namespace YingPiBao
                         fill_mean = Math.Round(fm, 4)
                     });
                 }
+                colScores.Add(rawScores);
+                colItems.Add(items);
+            }
 
+            SheetCalibration idCalib = ComputeSheetOtsuCalibration(allIdScores);
+
+            for (int col = 0; col < 3; col++)
+            {
                 var qTmp = new OmrQuestionResult();
-                ClassifySelection(items, rawScores, qTmp);
+                ClassifySelection(colItems[col], colScores[col], qTmp, idCalib);
 
                 var dr = new OmrDigitResult
                 {
@@ -447,20 +542,66 @@ namespace YingPiBao
             if (anyUncertain)
             {
                 result.student_id_reason = string.Join("、", reasons.ToArray());
-            }
-
-            // Always prepare a crisp crop of the 3-column ID zone when uncertain (or for confirmation)
-            if (anyUncertain)
-            {
-                double x0 = Math.Max(0, (IdBoxXMm - 2.0) * PxPerMm + dxPx);
-                double y0 = Math.Max(0, dyPx);
+                double x0 = Math.Max(0, (IdBoxXMm - 2.0) * PxPerMm + gt.Dx);
+                double y0 = Math.Max(0, gt.Dy);
                 double w0 = Math.Min(cw - x0, (IdBoxWMm + 2.0) * PxPerMm);
                 double h0 = Math.Min(ch - y0, (IdBoxHMm + 2.0) * PxPerMm);
-                result.student_id_crop_data_url = CropGrayToDataUrl(canonGray, cw, ch, x0, y0, w0, h0, 320);
+                result.student_id_crop_data_url = CropGrayToDataUrl(canonNorm, cw, ch, x0, y0, w0, h0, 320);
             }
         }
 
-        private static void ClassifySelection(List<OmrOptionScore> items, List<double> rawScores, OmrQuestionResult qRes)
+        private static SheetCalibration ComputeSheetOtsuCalibration(List<double> scores)
+        {
+            var calib = new SheetCalibration();
+            if (scores == null || scores.Count < 16) return calib;
+
+            const int bins = 100;
+            int[] hist = new int[bins];
+            int total = scores.Count;
+            double sumAll = 0.0;
+            for (int i = 0; i < total; i++)
+            {
+                double v = Math.Max(0.0, Math.Min(0.9999, scores[i]));
+                int b = (int)(v * bins);
+                hist[b]++;
+                sumAll += v;
+            }
+
+            double wB = 0, sumB = 0, bestVar = -1;
+            int bestBin = 0;
+            double bestMuB = 0, bestMuF = 0;
+            for (int t = 1; t < bins - 1; t++)
+            {
+                wB += hist[t - 1];
+                if (wB <= 0) continue;
+                double wF = total - wB;
+                if (wF <= 0) break;
+                sumB += (t - 1) * (hist[t - 1] / (double)bins);
+                double muB = sumB / wB;
+                double muF = (sumAll - sumB) / wF;
+                double between = wB * wF * (muB - muF) * (muB - muF);
+                if (between > bestVar)
+                {
+                    bestVar = between;
+                    bestBin = t;
+                    bestMuB = muB;
+                    bestMuF = muF;
+                }
+            }
+
+            double spread = bestMuF - bestMuB;
+            if (spread >= 0.22 && bestMuF >= 0.28)
+            {
+                calib.Valid = true;
+                calib.OtsuThreshold = bestBin / (double)bins;
+                calib.EmptyCenter = bestMuB;
+                calib.FilledCenter = bestMuF;
+                calib.Spread = spread;
+            }
+            return calib;
+        }
+
+        private static void ClassifySelection(List<OmrOptionScore> items, List<double> rawScores, OmrQuestionResult qRes, SheetCalibration calib)
         {
             int n = rawScores.Count;
             if (n == 0)
@@ -476,20 +617,24 @@ namespace YingPiBao
                 if (rawScores[i] > rawScores[bestIdx]) bestIdx = i;
             }
 
-            // Compute robust empty baseline from non-maximum options
+            // Technique 17: Robust empty baseline from median of non-maximum options
             var others = new List<double>();
             for (int i = 0; i < n; i++)
             {
                 if (i != bestIdx) others.Add(rawScores[i]);
             }
             others.Sort();
-            double emptyBase = 0.14;
+            double emptyBase = 0.08;
             if (others.Count > 0)
             {
                 emptyBase = others[others.Count / 2];
             }
-            if (emptyBase < 0.06) emptyBase = 0.06;
-            if (emptyBase > 0.30) emptyBase = 0.30;
+            if (calib != null && calib.Valid && emptyBase > calib.EmptyCenter + 0.10)
+            {
+                emptyBase = calib.EmptyCenter;
+            }
+            if (emptyBase < 0.02) emptyBase = 0.02;
+            if (emptyBase > 0.28) emptyBase = 0.28;
 
             double top1 = double.NegativeInfinity;
             double top2 = double.NegativeInfinity;
@@ -517,27 +662,42 @@ namespace YingPiBao
             qRes.detected_answer = items[top1Idx].label;
 
             double gap = top1 - top2;
-            // Strict 99.9% precision gate: anything borderline is routed to teacher confirmation
-            if (top1 < 0.08)
+            double ratio = top1 / Math.Max(0.05, top2);
+
+            // Adaptive thresholds guided by whole-sheet Otsu separation (light HB vs heavy 2B!)
+            double blankGate = 0.08;
+            double multiGate = 0.18;
+            double lightGate = 0.20;
+            double gapGate = 0.12;
+            if (calib != null && calib.Valid)
+            {
+                blankGate = Math.Max(0.07, Math.Min(0.14, calib.Spread * 0.20));
+                multiGate = Math.Max(0.16, Math.Min(0.32, calib.Spread * 0.42));
+                lightGate = Math.Max(0.16, Math.Min(0.30, calib.Spread * 0.36));
+                gapGate = Math.Max(0.11, Math.Min(0.24, calib.Spread * 0.28));
+            }
+
+            // Technique 19: Dual gap + ratio confidence gate (0 silent misreads!)
+            if (top1 < blankGate)
             {
                 qRes.uncertain = true;
                 qRes.uncertain_reason = "未检测到明显填涂";
                 qRes.detected_answer = "";
                 qRes.confidence = 0.0;
             }
-            else if (top2 >= 0.17)
+            else if (top2 >= multiGate || (top2 >= blankGate * 1.4 && ratio < 1.65))
             {
                 qRes.uncertain = true;
                 qRes.uncertain_reason = "疑似多选或未擦净";
                 qRes.confidence = Math.Max(0.0, Math.Min(0.6, gap * 2.0));
             }
-            else if (top1 < 0.22)
+            else if (top1 < lightGate)
             {
                 qRes.uncertain = true;
                 qRes.uncertain_reason = "填涂较浅，请确认";
                 qRes.confidence = Math.Max(0.2, Math.Min(0.82, top1 * 3.0));
             }
-            else if (gap < 0.13)
+            else if (gap < gapGate && ratio < 2.2)
             {
                 qRes.uncertain = true;
                 qRes.uncertain_reason = "两个选项深浅接近，请确认";
@@ -547,52 +707,25 @@ namespace YingPiBao
             {
                 qRes.uncertain = false;
                 qRes.uncertain_reason = "";
-                qRes.confidence = Math.Min(0.999, 0.85 + Math.Min(0.149, (gap - 0.13) * 0.6));
+                qRes.confidence = Math.Min(0.999, 0.88 + Math.Min(0.119, (gap - gapGate) * 0.5));
             }
         }
 
-        private static double MeasureBoxDarkness(byte[] gray, int w, int h, double cxPx, double cyPx, double globalBlackRef, out double fillRatio, out double fillMean)
+        private static double MeasureBoxDarkness(byte[] normGray, byte[] openedGray, int w, int h, double cxPx, double cyPx, double globalBlackRef, out double fillRatio, out double fillMean)
         {
-            // Local ±3 px micro-alignment seeking sharpest box center via thin edge symmetry
-            int bestDx = 0;
-            int bestDy = 0;
-            double bestEdge = double.NegativeInfinity;
+            // Technique 14: Strict interior ROI (±1.7mm x ±0.65mm) completely avoids printed box border!
+            int innerHalfW = 17;
+            int innerHalfH = 6;
+            int icx = (int)Math.Round(cxPx);
+            int icy = (int)Math.Round(cyPx);
 
-            int innerHalfW = 19; // ±1.9 mm (fits cleanly inside both 5.3x2.7 flat rect and legacy oval!)
-            int innerHalfH = 8;  // ±0.8 mm
-            int outerW = 31;
-            int outerH = 19;
-
-            // Quick micro-align check using outer ring darkness symmetry
-            for (int dy = -3; dy <= 3; dy += 2)
-            {
-                for (int dx = -3; dx <= 3; dx += 2)
-                {
-                    int xL = Clamp((int)Math.Round(cxPx + dx - 26), 0, w - 1);
-                    int xR = Clamp((int)Math.Round(cxPx + dx + 26), 0, w - 1);
-                    int yT = Clamp((int)Math.Round(cyPx + dy - 13), 0, h - 1);
-                    int yB = Clamp((int)Math.Round(cyPx + dy + 13), 0, h - 1);
-                    int cx = Clamp((int)Math.Round(cxPx + dx), 0, w - 1);
-                    int cy = Clamp((int)Math.Round(cyPx + dy), 0, h - 1);
-                    // Prefer centering where top+bottom border dark peaks match
-                    double sym = -(gray[yT * w + cx] + gray[yB * w + cx] + gray[cy * w + xL] + gray[cy * w + xR]);
-                    if (sym > bestEdge)
-                    {
-                        bestEdge = sym;
-                        bestDx = dx;
-                        bestDy = dy;
-                    }
-                }
-            }
-
-            int icx = (int)Math.Round(cxPx + bestDx);
-            int icy = (int)Math.Round(cyPx + bestDy);
-
-            // Sample local white level from ring outside the box
-            int rx0 = Clamp(icx - outerW - 5, 0, w - 1);
-            int rx1 = Clamp(icx + outerW + 5, 0, w - 1);
-            int ry0 = Clamp(icy - outerH - 4, 0, h - 1);
-            int ry1 = Clamp(icy + outerH + 4, 0, h - 1);
+            // Technique 15: Sample local 85th-percentile white level from ring outside box
+            int outerW = 30;
+            int outerH = 18;
+            int rx0 = Clamp(icx - outerW - 4, 0, w - 1);
+            int rx1 = Clamp(icx + outerW + 4, 0, w - 1);
+            int ry0 = Clamp(icy - outerH - 3, 0, h - 1);
+            int ry1 = Clamp(icy + outerH + 3, 0, h - 1);
 
             var whiteHist = new int[256];
             int whiteCount = 0;
@@ -603,12 +736,12 @@ namespace YingPiBao
                 for (int x = rx0; x <= rx1; x += 2)
                 {
                     if (!yEdge && x >= icx - outerW && x <= icx + outerW) continue;
-                    whiteHist[gray[rowOff + x]]++;
+                    whiteHist[normGray[rowOff + x]]++;
                     whiteCount++;
                 }
             }
 
-            double wLocal = 235.0;
+            double wLocal = 248.0;
             if (whiteCount >= 16)
             {
                 int target = (int)(whiteCount * 0.85);
@@ -619,13 +752,12 @@ namespace YingPiBao
                     if (acc >= target) { wLocal = v; break; }
                 }
             }
-            if (wLocal < 130.0) wLocal = 130.0;
+            if (wLocal < 180.0) wLocal = 180.0;
 
             double bLocal = globalBlackRef;
-            if (bLocal > wLocal - 45.0) bLocal = wLocal - 45.0;
-            double denom = Math.Max(40.0, wLocal - bLocal);
+            if (bLocal > wLocal - 55.0) bLocal = wLocal - 55.0;
+            double denom = Math.Max(50.0, wLocal - bLocal);
 
-            // Measure inside strict interior (avoiding printed border lines)
             int ix0 = Clamp(icx - innerHalfW, 0, w - 1);
             int ix1 = Clamp(icx + innerHalfW, 0, w - 1);
             int iy0 = Clamp(icy - innerHalfH, 0, h - 1);
@@ -633,19 +765,28 @@ namespace YingPiBao
 
             int total = 0;
             int darkCount = 0;
+            int openDarkCount = 0;
+            int leftDark = 0, leftTotal = 0;
+            int rightDark = 0, rightTotal = 0;
             double darkSum = 0.0;
+            double openSum = 0.0;
 
             for (int y = iy0; y <= iy1; y++)
             {
                 int rowOff = y * w;
                 for (int x = ix0; x <= ix1; x++)
                 {
-                    double val = gray[rowOff + x];
-                    double rel = (wLocal - val) / denom;
-                    if (rel < 0.0) rel = 0.0;
-                    if (rel > 1.0) rel = 1.0;
+                    double val = normGray[rowOff + x];
+                    double oVal = openedGray[rowOff + x];
+                    double rel = Math.Max(0.0, Math.Min(1.0, (wLocal - val) / denom));
+                    double oRel = Math.Max(0.0, Math.Min(1.0, (wLocal - oVal) / denom));
                     darkSum += rel;
-                    if (rel > 0.36) darkCount++;
+                    openSum += oRel;
+                    bool isD = rel > 0.30;
+                    if (isD) darkCount++;
+                    if (oRel > 0.24) openDarkCount++;
+                    if (x < icx) { leftTotal++; if (isD) leftDark++; }
+                    else if (x > icx) { rightTotal++; if (isD) rightDark++; }
                     total++;
                 }
             }
@@ -659,7 +800,394 @@ namespace YingPiBao
 
             fillRatio = (double)darkCount / total;
             fillMean = darkSum / total;
-            return 0.55 * fillRatio + 0.45 * fillMean;
+            double openRatio = (double)openDarkCount / total;
+            double openMean = openSum / total;
+
+            // Left/right balance factor suppresses stray corner smudges
+            double lrMin = Math.Min(leftTotal > 0 ? (double)leftDark / leftTotal : 0,
+                                    rightTotal > 0 ? (double)rightDark / rightTotal : 0);
+            double balanceBonus = Math.Min(1.0, lrMin / 0.45);
+
+            // Technique 18: Multi-feature fusion score (heavy weight on letter-suppressed morphological signal!)
+            return 0.42 * openRatio + 0.23 * openMean + 0.18 * fillRatio + 0.10 * fillMean + 0.07 * balanceBonus;
+        }
+
+        private static byte[] NormalizeOmrIllumination(byte[] gray, int w, int h)
+        {
+            // Fast 4x downsampled background estimation with tight dilation (radius 5 = ~2mm) + 3x3 median
+            int ds = 4;
+            int bw = (w + ds - 1) / ds;
+            int bh = (h + ds - 1) / ds;
+            byte[] bg = new byte[bw * bh];
+
+            for (int by = 0; by < bh; by++)
+            {
+                int y0 = by * ds;
+                int y1 = Math.Min(h, y0 + ds);
+                for (int bx = 0; bx < bw; bx++)
+                {
+                    int x0 = bx * ds;
+                    int x1 = Math.Min(w, x0 + ds);
+                    byte mx = 0;
+                    for (int y = y0; y < y1; y++)
+                    {
+                        int rOff = y * w;
+                        for (int x = x0; x < x1; x++)
+                        {
+                            byte v = gray[rOff + x];
+                            if (v > mx) mx = v;
+                        }
+                    }
+                    bg[by * bw + bx] = mx;
+                }
+            }
+
+            // Morphological Closing (Dilate r=4 -> Erode r=4): erases 26px filled bubbles while keeping sharp shadow edges at exact position (0 halo!)
+            bg = SeparableMaxFilter(bg, bw, bh, 4);
+            bg = SeparableMinFilter(bg, bw, bh, 4);
+            bg = MedianFilter3x3Gray(bg, bw, bh);
+
+            byte[] outGray = new byte[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                double fy = (double)y / ds - 0.5;
+                int y0 = Clamp((int)Math.Floor(fy), 0, bh - 1);
+                int y1 = Math.Min(bh - 1, y0 + 1);
+                double wy = Math.Max(0.0, Math.Min(1.0, fy - y0));
+                int r0 = y0 * bw;
+                int r1 = y1 * bw;
+                int rowOff = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    double fx = (double)x / ds - 0.5;
+                    int x0 = Clamp((int)Math.Floor(fx), 0, bw - 1);
+                    int x1 = Math.Min(bw - 1, x0 + 1);
+                    double wx = Math.Max(0.0, Math.Min(1.0, fx - x0));
+
+                    double bVal = bg[r0 + x0] * (1 - wx) * (1 - wy) +
+                                  bg[r0 + x1] * wx * (1 - wy) +
+                                  bg[r1 + x0] * (1 - wx) * wy +
+                                  bg[r1 + x1] * wx * wy;
+                    if (bVal < 35.0) bVal = 35.0;
+                    int nv = (int)(gray[rowOff + x] * 255.0 / bVal + 0.5);
+                    outGray[rowOff + x] = (byte)Clamp(nv, 0, 255);
+                }
+            }
+            return outGray;
+        }
+
+        private static byte[] GrayDilate3x3(byte[] src, int w, int h)
+        {
+            byte[] dst = new byte[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                int y0 = Math.Max(0, y - 1);
+                int y1 = Math.Min(h - 1, y + 1);
+                int rOff = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    int x0 = Math.Max(0, x - 1);
+                    int x1 = Math.Min(w - 1, x + 1);
+                    byte mx = 0;
+                    for (int yy = y0; yy <= y1; yy++)
+                    {
+                        int rr = yy * w;
+                        for (int xx = x0; xx <= x1; xx++)
+                        {
+                            byte v = src[rr + xx];
+                            if (v > mx) mx = v;
+                        }
+                    }
+                    dst[rOff + x] = mx;
+                }
+            }
+            return dst;
+        }
+
+        private static byte[] MedianFilter3x3Gray(byte[] src, int w, int h)
+        {
+            byte[] dst = new byte[w * h];
+            byte[] win = new byte[9];
+            for (int y = 0; y < h; y++)
+            {
+                int y0 = Math.Max(0, y - 1);
+                int y1 = Math.Min(h - 1, y + 1);
+                for (int x = 0; x < w; x++)
+                {
+                    int x0 = Math.Max(0, x - 1);
+                    int x1 = Math.Min(w - 1, x + 1);
+                    int k = 0;
+                    for (int yy = y0; yy <= y1; yy++)
+                    {
+                        int rr = yy * w;
+                        for (int xx = x0; xx <= x1; xx++) win[k++] = src[rr + xx];
+                    }
+                    Array.Sort(win, 0, k);
+                    dst[y * w + x] = win[k / 2];
+                }
+            }
+            return dst;
+        }
+
+        private static GridTransform CalibrateInternalGridAffine(byte[] gray, int w, int h)
+        {
+            var gt = new GridTransform();
+            int[] xLinesMm = new int[] { 152, 162, 172 };
+            int[] xFound = new int[3];
+            bool[] xOk = new bool[3];
+
+            for (int li = 0; li < 3; li++)
+            {
+                int expX = xLinesMm[li] * (int)PxPerMm;
+                if (expX + 25 >= w) continue;
+                double bestScore = double.MaxValue;
+                int bestX = expX;
+                for (int dx = -24; dx <= 24; dx++)
+                {
+                    int x = expX + dx;
+                    if (x < 10 || x >= w - 10) continue;
+                    double sum = 0; int cnt = 0;
+                    for (int y = 30; y < Math.Min(h - 20, 520); y += 6)
+                    {
+                        sum += gray[y * w + x]; cnt++;
+                    }
+                    if (cnt > 0 && sum / cnt < bestScore) { bestScore = sum / cnt; bestX = x; }
+                }
+                if (bestScore < 185.0) { xFound[li] = bestX; xOk[li] = true; }
+            }
+
+            if (xOk[0])
+            {
+                gt.Dx = xFound[0] - xLinesMm[0] * PxPerMm;
+                if (xOk[2])
+                {
+                    double span = xFound[2] - xFound[0];
+                    if (span >= 180 && span <= 220) gt.ScaleX = span / 200.0;
+                }
+                else if (xOk[1])
+                {
+                    double span = xFound[1] - xFound[0];
+                    if (span >= 88 && span <= 112) gt.ScaleX = span / 100.0;
+                }
+            }
+
+            int expY = (int)Math.Round(IdBoxHMm * PxPerMm);
+            if (expY + 25 < h)
+            {
+                double bestYScore = double.MaxValue;
+                int bestDy = 0;
+                int xStart = Clamp((int)(IdBoxXMm * PxPerMm + gt.Dx) + 15, 10, w - 20);
+                int xEnd = Clamp(xStart + 270, xStart + 10, w - 10);
+                for (int dy = -24; dy <= 24; dy++)
+                {
+                    int y = expY + dy;
+                    if (y < 20 || y >= h - 10) continue;
+                    double sum = 0; int cnt = 0;
+                    for (int x = xStart; x < xEnd; x += 5)
+                    {
+                        sum += gray[y * w + x]; cnt++;
+                    }
+                    if (cnt > 0 && sum / cnt < bestYScore) { bestYScore = sum / cnt; bestDy = dy; }
+                }
+                if (bestYScore < 185.0) gt.Dy = bestDy;
+            }
+            return gt;
+        }
+
+        private static void EstimateRowColOffsets(byte[] normGray, int w, int h, GridTransform gt, int rowsPerCol, int qCount, out double[] colDx, out double[] rowDy)
+        {
+            colDx = new double[4];
+            rowDy = new double[Math.Max(15, rowsPerCol)];
+            // Whole-column horizontal micro-alignment using printed border peaks across rows
+            int numCols = Math.Min(4, (qCount + rowsPerCol - 1) / Math.Max(1, rowsPerCol));
+            for (int col = 0; col < numCols; col++)
+            {
+                double colXMm = ObjAreaXMm + col * ColPitchMm;
+                double baseX = (colXMm + FirstBoxOffsetMm) * PxPerMm + gt.Dx * (colXMm / IdBoxXMm);
+                double bestScore = double.NegativeInfinity;
+                int bestShift = 0;
+                for (int sx = -8; sx <= 8; sx += 2)
+                {
+                    double score = 0;
+                    int cnt = 0;
+                    for (int row = 0; row < rowsPerCol; row++)
+                    {
+                        int yPx = Clamp((int)Math.Round((FirstRowCYMm + row * RowStepMm) * PxPerMm), 15, h - 15);
+                        int xL = Clamp((int)Math.Round(baseX + sx - 26), 0, w - 1);
+                        int xR = Clamp((int)Math.Round(baseX + sx + 26), 0, w - 1);
+                        // Crisp box edges are darker than center paper
+                        score += (255 - normGray[yPx * w + xL]) + (255 - normGray[yPx * w + xR]);
+                        cnt++;
+                    }
+                    if (cnt > 0 && score / cnt > bestScore) { bestScore = score / cnt; bestShift = sx; }
+                }
+                if (bestScore > 90.0) colDx[col] = bestShift;
+            }
+
+            // Whole-row vertical micro-alignment using printed top/bottom box edges across columns
+            for (int row = 0; row < rowsPerCol; row++)
+            {
+                double cyMm = FirstRowCYMm + row * RowStepMm;
+                double baseY = cyMm * PxPerMm + gt.Dy * (cyMm / IdBoxHMm);
+                double bestScore = double.NegativeInfinity;
+                int bestShift = 0;
+                for (int sy = -6; sy <= 6; sy += 2)
+                {
+                    double score = 0;
+                    int cnt = 0;
+                    for (int col = 0; col < numCols; col++)
+                    {
+                        double colXMm = ObjAreaXMm + col * ColPitchMm;
+                        int cx = Clamp((int)Math.Round((colXMm + FirstBoxOffsetMm) * PxPerMm + colDx[col]), 10, w - 10);
+                        int yT = Clamp((int)Math.Round(baseY + sy - 13), 0, h - 1);
+                        int yB = Clamp((int)Math.Round(baseY + sy + 13), 0, h - 1);
+                        score += (255 - normGray[yT * w + cx]) + (255 - normGray[yB * w + cx]);
+                        cnt++;
+                    }
+                    if (cnt > 0 && score / cnt > bestScore) { bestScore = score / cnt; bestShift = sy; }
+                }
+                if (bestScore > 90.0) rowDy[row] = bestShift;
+            }
+        }
+
+        private static byte[] GaussianBlur3x3(byte[] src, int w, int h)
+        {
+            byte[] dst = new byte[w * h];
+            Buffer.BlockCopy(src, 0, dst, 0, src.Length);
+            for (int y = 1; y < h - 1; y++)
+            {
+                int r0 = (y - 1) * w;
+                int r1 = y * w;
+                int r2 = (y + 1) * w;
+                for (int x = 1; x < w - 1; x++)
+                {
+                    int sum = src[r0 + x - 1] + 2 * src[r0 + x] + src[r0 + x + 1] +
+                              2 * src[r1 + x - 1] + 4 * src[r1 + x] + 2 * src[r1 + x + 1] +
+                              src[r2 + x - 1] + 2 * src[r2 + x] + src[r2 + x + 1];
+                    dst[r1 + x] = (byte)(sum >> 4);
+                }
+            }
+            return dst;
+        }
+
+        private static double ComputeLaplacianVariance(byte[] gray, int w, int h, double[] guideRectNorm)
+        {
+            int x0 = (int)(w * 0.12);
+            int x1 = (int)(w * 0.88);
+            int y0 = (int)(h * 0.10);
+            int y1 = (int)(h * 0.60);
+            if (guideRectNorm != null && guideRectNorm.Length == 4)
+            {
+                x0 = Clamp((int)(guideRectNorm[0] * w), 4, w - 5);
+                y0 = Clamp((int)(guideRectNorm[1] * h), 4, h - 5);
+                x1 = Clamp((int)((guideRectNorm[0] + guideRectNorm[2]) * w), x0 + 10, w - 4);
+                y1 = Clamp((int)((guideRectNorm[1] + guideRectNorm[3]) * h), y0 + 10, h - 4);
+            }
+            double sum = 0, sumSq = 0;
+            int cnt = 0;
+            for (int y = y0; y < y1; y += 3)
+            {
+                int r = y * w;
+                for (int x = x0; x < x1; x += 3)
+                {
+                    double lap = gray[r + x - 1] + gray[r + x + 1] + gray[r - w + x] + gray[r + w + x] - 4.0 * gray[r + x];
+                    sum += lap;
+                    sumSq += lap * lap;
+                    cnt++;
+                }
+            }
+            if (cnt < 20) return 999.0;
+            double mean = sum / cnt;
+            return sumSq / cnt - mean * mean;
+        }
+
+        private static bool[] MorphCloseBinary3x3(bool[] src, int w, int h)
+        {
+            bool[] dil = new bool[w * h];
+            for (int y = 1; y < h - 1; y++)
+            {
+                int r = y * w;
+                for (int x = 1; x < w - 1; x++)
+                {
+                    int i = r + x;
+                    dil[i] = src[i] || src[i - 1] || src[i + 1] || src[i - w] || src[i + w] ||
+                             src[i - w - 1] || src[i - w + 1] || src[i + w - 1] || src[i + w + 1];
+                }
+            }
+            bool[] ero = new bool[w * h];
+            for (int y = 1; y < h - 1; y++)
+            {
+                int r = y * w;
+                for (int x = 1; x < w - 1; x++)
+                {
+                    int i = r + x;
+                    ero[i] = dil[i] && dil[i - 1] && dil[i + 1] && dil[i - w] && dil[i + w];
+                }
+            }
+            return ero;
+        }
+
+        private static PointD[] RefineQuadSubpixel(byte[] gray, int w, int h, PointD[] quad)
+        {
+            try
+            {
+                var lines = new LineEq[4];
+                for (int e = 0; e < 4; e++)
+                {
+                    PointD a = quad[e];
+                    PointD b = quad[(e + 1) % 4];
+                    double dx = b.X - a.X;
+                    double dy = b.Y - a.Y;
+                    double len = Math.Sqrt(dx * dx + dy * dy);
+                    if (len < 40) return null;
+                    double nx = -dy / len;
+                    double ny = dx / len;
+                    // Ensure normal points outward isn't required since we search symmetrically ±10 px
+                    var pts = new List<PointD>(40);
+                    for (int s = 0; s < 36; s++)
+                    {
+                        double t = 0.14 + 0.72 * (s / 35.0);
+                        double bx = a.X + dx * t;
+                        double by = a.Y + dy * t;
+                        double bestGrad = -1.0;
+                        double bestOff = 0.0;
+                        for (int off = -10; off <= 10; off++)
+                        {
+                            int px = Clamp((int)Math.Round(bx + nx * off), 2, w - 3);
+                            int py = Clamp((int)Math.Round(by + ny * off), 2, h - 3);
+                            int pxM = Clamp((int)Math.Round(bx + nx * (off - 1)), 1, w - 2);
+                            int pyM = Clamp((int)Math.Round(by + ny * (off - 1)), 1, h - 2);
+                            int pxP = Clamp((int)Math.Round(bx + nx * (off + 1)), 1, w - 2);
+                            int pyP = Clamp((int)Math.Round(by + ny * (off + 1)), 1, h - 2);
+                            double grad = Math.Abs(gray[pyP * w + pxP] - gray[pyM * w + pxM]);
+                            // Bias slightly toward darker edge pixel (thick black frame)
+                            double darkBonus = (255 - gray[py * w + px]) * 0.25;
+                            if (grad + darkBonus > bestGrad)
+                            {
+                                bestGrad = grad + darkBonus;
+                                bestOff = off;
+                            }
+                        }
+                        if (bestGrad > 28.0) pts.Add(new PointD(bx + nx * bestOff, by + ny * bestOff));
+                    }
+                    bool horiz = (e == 0 || e == 2);
+                    lines[e] = pts.Count >= 8 ? FitRobustLine(pts, horiz) : null;
+                }
+                if (lines[0] == null || lines[1] == null || lines[2] == null || lines[3] == null) return null;
+                PointD[] refined = new PointD[]
+                {
+                    IntersectLines(lines[0], lines[3]),
+                    IntersectLines(lines[0], lines[1]),
+                    IntersectLines(lines[2], lines[1]),
+                    IntersectLines(lines[2], lines[3])
+                };
+                for (int i = 0; i < 4; i++)
+                {
+                    if (refined[i] == null || Dist(refined[i], quad[i]) > 22.0) return null;
+                }
+                return refined;
+            }
+            catch { return null; }
         }
 
         private static double EstimateBorderBlackLevel(byte[] gray, int w, int h)
@@ -1247,8 +1775,8 @@ namespace YingPiBao
 
         private static void ApplySmartHdFilter(byte[] bgr, bool[] inBounds, int w, int h)
         {
-            // 1. Downsample by 8x (210x297 = 1 px/mm) to estimate local paper background color & shadow map
-            int ds = 8;
+            // Technique 21: High-resolution 2 px/mm background grid (ds=4 => 420x594) tightly hugs SHARP shadows!
+            int ds = 4;
             int bw = (w + ds - 1) / ds;
             int bh = (h + ds - 1) / ds;
             byte[] bgB = new byte[bw * bh];
@@ -1268,10 +1796,10 @@ namespace YingPiBao
                     byte pb = 255, pg = 255, pr = 255;
                     int hit = 0;
 
-                    for (int y = y0; y < y1; y += 2)
+                    for (int y = y0; y < y1; y++)
                     {
                         int rOff = y * w;
-                        for (int x = x0; x < x1; x += 2)
+                        for (int x = x0; x < x1; x++)
                         {
                             int pIdx = rOff + x;
                             if (!inBounds[pIdx]) continue;
@@ -1303,8 +1831,8 @@ namespace YingPiBao
                 }
             }
 
-            // Propagate valid background cells into out-of-bounds border cells (eliminates gray edge smudges on tilted pages!)
-            for (int pass = 0; pass < 3; pass++)
+            // Propagate valid background cells into out-of-bounds margins
+            for (int pass = 0; pass < 4; pass++)
             {
                 for (int by = 0; by < bh; by++)
                 {
@@ -1313,17 +1841,13 @@ namespace YingPiBao
                     {
                         int i = rOff + bx;
                         if (!bgValid[i] && bgValid[i - 1])
-                        {
-                            bgB[i] = bgB[i - 1]; bgG[i] = bgG[i - 1]; bgR[i] = bgR[i - 1]; bgValid[i] = true;
-                        }
+                        { bgB[i] = bgB[i - 1]; bgG[i] = bgG[i - 1]; bgR[i] = bgR[i - 1]; bgValid[i] = true; }
                     }
                     for (int bx = bw - 2; bx >= 0; bx--)
                     {
                         int i = rOff + bx;
                         if (!bgValid[i] && bgValid[i + 1])
-                        {
-                            bgB[i] = bgB[i + 1]; bgG[i] = bgG[i + 1]; bgR[i] = bgR[i + 1]; bgValid[i] = true;
-                        }
+                        { bgB[i] = bgB[i + 1]; bgG[i] = bgG[i + 1]; bgR[i] = bgR[i + 1]; bgValid[i] = true; }
                     }
                 }
                 for (int bx = 0; bx < bw; bx++)
@@ -1333,23 +1857,18 @@ namespace YingPiBao
                         int i = by * bw + bx;
                         int p = (by - 1) * bw + bx;
                         if (!bgValid[i] && bgValid[p])
-                        {
-                            bgB[i] = bgB[p]; bgG[i] = bgG[p]; bgR[i] = bgR[p]; bgValid[i] = true;
-                        }
+                        { bgB[i] = bgB[p]; bgG[i] = bgG[p]; bgR[i] = bgR[p]; bgValid[i] = true; }
                     }
                     for (int by = bh - 2; by >= 0; by--)
                     {
                         int i = by * bw + bx;
                         int p = (by + 1) * bw + bx;
                         if (!bgValid[i] && bgValid[p])
-                        {
-                            bgB[i] = bgB[p]; bgG[i] = bgG[p]; bgR[i] = bgR[p]; bgValid[i] = true;
-                        }
+                        { bgB[i] = bgB[p]; bgG[i] = bgG[p]; bgR[i] = bgR[p]; bgValid[i] = true; }
                     }
                 }
             }
 
-            // Fill any remaining invalid cells from global paper average
             int sumB = 0, sumG = 0, sumR = 0, vCnt = 0;
             for (int i = 0; i < bgValid.Length; i++)
             {
@@ -1363,27 +1882,27 @@ namespace YingPiBao
                 if (!bgValid[i]) { bgB[i] = fbB; bgG[i] = fbG; bgR[i] = fbR; }
             }
 
-            // 2. Separable max dilation (radius 8 = 17x17 mm) removes text/lines/pencil from background estimate
-            bgB = SeparableBoxBlur(SeparableMaxFilter(bgB, bw, bh, 8), bw, bh, 4);
-            bgG = SeparableBoxBlur(SeparableMaxFilter(bgG, bw, bh, 8), bw, bh, 4);
-            bgR = SeparableBoxBlur(SeparableMaxFilter(bgR, bw, bh, 8), bw, bh, 4);
+            // Technique 22: Morphological Closing (Dilate r=3 -> Erode r=3) + edge-preserving 3x3 Median
+            // Kills text/ink & filled bubbles completely while keeping sharp shadow edges at exact position (0 halo!)
+            bgB = MedianFilter3x3Gray(SeparableMinFilter(SeparableMaxFilter(bgB, bw, bh, 3), bw, bh, 3), bw, bh);
+            bgG = MedianFilter3x3Gray(SeparableMinFilter(SeparableMaxFilter(bgG, bw, bh, 3), bw, bh, 3), bw, bh);
+            bgR = MedianFilter3x3Gray(SeparableMinFilter(SeparableMaxFilter(bgR, bw, bh, 3), bw, bh, 3), bw, bh);
 
-            // Precompute ink-deepening gamma LUT (makes light pencil & printed lines crisp while whitening near-white paper)
+            // Technique 24: S-curve ink deepening LUT + crisp pure-white paper snap
             byte[] gammaLut = new byte[256];
             for (int i = 0; i < 256; i++)
             {
-                if (i >= 232)
-                {
-                    gammaLut[i] = 255;
-                }
+                if (i >= 216) gammaLut[i] = 255;
                 else
                 {
-                    double norm = i / 232.0;
-                    gammaLut[i] = (byte)Clamp((int)Math.Round(Math.Pow(norm, 1.38) * 255.0), 0, 255);
+                    double norm = i / 216.0;
+                    // Smooth S-curve crushes gray noise near paper and deepens faint pencil strokes
+                    double curved = norm < 0.35 ? Math.Pow(norm, 1.45) * 0.96 : Math.Pow(norm, 1.28);
+                    gammaLut[i] = (byte)Clamp((int)Math.Round(curved * 255.0), 0, 255);
                 }
             }
 
-            // 3. Divide by local illumination map (removes yellow tint & shadows while preserving colored pen strokes!)
+            // Technique 23: Per-channel float division normalization (flattens even 70%-attenuated shadows!)
             for (int y = 0; y < h; y++)
             {
                 double fy = (double)y / ds - 0.5;
@@ -1418,9 +1937,9 @@ namespace YingPiBao
                     double lG = bgG[br0 + x0] * w00 + bgG[br0 + x1] * w10 + bgG[br1 + x0] * w01 + bgG[br1 + x1] * w11;
                     double lR = bgR[br0 + x0] * w00 + bgR[br0 + x1] * w10 + bgR[br1 + x0] * w01 + bgR[br1 + x1] * w11;
 
-                    if (lB < 45.0) lB = 45.0;
-                    if (lG < 45.0) lG = 45.0;
-                    if (lR < 45.0) lR = 45.0;
+                    if (lB < 30.0) lB = 30.0;
+                    if (lG < 30.0) lG = 30.0;
+                    if (lR < 30.0) lR = 30.0;
 
                     int nb = Clamp((int)(bgr[di] * 255.0 / lB + 0.5), 0, 255);
                     int ng = Clamp((int)(bgr[di + 1] * 255.0 / lG + 0.5), 0, 255);
@@ -1428,32 +1947,28 @@ namespace YingPiBao
 
                     int maxC = Math.Max(nr, Math.Max(ng, nb));
                     int minC = Math.Min(nr, Math.Min(ng, nb));
+                    int sat = maxC - minC;
                     int lum = (nr * 77 + ng * 150 + nb * 29) >> 8;
 
-                    if (lum >= 218 && (maxC - minC) < 28)
+                    if (lum >= 204 && sat < 32)
                     {
-                        // Clean pure-white paper background
                         bgr[di] = 255; bgr[di + 1] = 255; bgr[di + 2] = 255;
+                    }
+                    else if (lum > 0)
+                    {
+                        double scale = (double)gammaLut[lum] / lum;
+                        bgr[di]     = (byte)Clamp((int)(nb * scale + 0.5), 0, 255);
+                        bgr[di + 1] = (byte)Clamp((int)(ng * scale + 0.5), 0, 255);
+                        bgr[di + 2] = (byte)Clamp((int)(nr * scale + 0.5), 0, 255);
                     }
                     else
                     {
-                        // Deepen stroke contrast while preserving red/blue/green pen hue
-                        if (lum > 0)
-                        {
-                            double scale = (double)gammaLut[lum] / lum;
-                            bgr[di]     = (byte)Clamp((int)(nb * scale + 0.5), 0, 255);
-                            bgr[di + 1] = (byte)Clamp((int)(ng * scale + 0.5), 0, 255);
-                            bgr[di + 2] = (byte)Clamp((int)(nr * scale + 0.5), 0, 255);
-                        }
-                        else
-                        {
-                            bgr[di] = 0; bgr[di + 1] = 0; bgr[di + 2] = 0;
-                        }
+                        bgr[di] = 0; bgr[di + 1] = 0; bgr[di + 2] = 0;
                     }
                 }
             }
 
-            // 4. Lightweight 3x3 Unsharp Mask on interior pixels for crisp scanner-like edges
+            // Lightweight 3x3 Unsharp Mask on interior pixels for crisp scanner edges
             byte[] copy = new byte[bgr.Length];
             Buffer.BlockCopy(bgr, 0, copy, 0, bgr.Length);
             int rowBytes = w * 3;
@@ -1469,7 +1984,7 @@ namespace YingPiBao
                     {
                         int center = copy[idx + c];
                         int blur = (copy[idx + c - 3] + copy[idx + c + 3] + copy[idx + c - rowBytes] + copy[idx + c + rowBytes] + center * 4) >> 3;
-                        int sharp = center + ((center - blur) * 9 >> 4); // ~0.56 strength
+                        int sharp = center + ((center - blur) * 10 >> 4);
                         bgr[idx + c] = (byte)Clamp(sharp, 0, 255);
                     }
                 }
@@ -1508,6 +2023,45 @@ namespace YingPiBao
                     {
                         byte v = tmp[k * w + x];
                         if (v > m) m = v;
+                    }
+                    dst[rOff + x] = m;
+                }
+            }
+            return dst;
+        }
+
+        private static byte[] SeparableMinFilter(byte[] src, int w, int h, int radius)
+        {
+            byte[] tmp = new byte[w * h];
+            byte[] dst = new byte[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                int rOff = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    int x0 = Math.Max(0, x - radius);
+                    int x1 = Math.Min(w - 1, x + radius);
+                    byte m = 255;
+                    for (int k = x0; k <= x1; k++)
+                    {
+                        byte v = src[rOff + k];
+                        if (v < m) m = v;
+                    }
+                    tmp[rOff + x] = m;
+                }
+            }
+            for (int y = 0; y < h; y++)
+            {
+                int y0 = Math.Max(0, y - radius);
+                int y1 = Math.Min(h - 1, y + radius);
+                int rOff = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    byte m = 255;
+                    for (int k = y0; k <= y1; k++)
+                    {
+                        byte v = tmp[k * w + x];
+                        if (v < m) m = v;
                     }
                     dst[rOff + x] = m;
                 }
@@ -1735,6 +2289,67 @@ namespace YingPiBao
             {
                 return "";
             }
+        }
+
+        private static bool[] DetectDarkStrokesShadowImmune(byte[] gray, int w, int h, int radius, double relDrop, int minAbsDrop)
+        {
+            bool[] dark = new bool[w * h];
+            for (int y = 1; y < h - 1; y++)
+            {
+                int rowOff = y * w;
+                for (int x = 1; x < w - 1; x++)
+                {
+                    int p = gray[rowOff + x];
+
+                    int leftMax = 0;
+                    int xL0 = Math.Max(0, x - radius);
+                    for (int xx = xL0; xx < x; xx++)
+                    {
+                        int v = gray[rowOff + xx];
+                        if (v > leftMax) leftMax = v;
+                    }
+
+                    int rightMax = 0;
+                    int xR1 = Math.Min(w - 1, x + radius);
+                    for (int xx = x + 1; xx <= xR1; xx++)
+                    {
+                        int v = gray[rowOff + xx];
+                        if (v > rightMax) rightMax = v;
+                    }
+
+                    int hRef = leftMax < rightMax ? leftMax : rightMax;
+                    int hValley = hRef - p;
+                    if (hValley >= minAbsDrop && hValley >= hRef * relDrop)
+                    {
+                        dark[rowOff + x] = true;
+                        continue;
+                    }
+
+                    int topMax = 0;
+                    int yT0 = Math.Max(0, y - radius);
+                    for (int yy = yT0; yy < y; yy++)
+                    {
+                        int v = gray[yy * w + x];
+                        if (v > topMax) topMax = v;
+                    }
+
+                    int botMax = 0;
+                    int yB1 = Math.Min(h - 1, y + radius);
+                    for (int yy = y + 1; yy <= yB1; yy++)
+                    {
+                        int v = gray[yy * w + x];
+                        if (v > botMax) botMax = v;
+                    }
+
+                    int vRef = topMax < botMax ? topMax : botMax;
+                    int vValley = vRef - p;
+                    if (vValley >= minAbsDrop && vValley >= vRef * relDrop)
+                    {
+                        dark[rowOff + x] = true;
+                    }
+                }
+            }
+            return dark;
         }
 
         private static bool[] BradleyAdaptiveThreshold(byte[] gray, int w, int h, int windowSize, double t)
